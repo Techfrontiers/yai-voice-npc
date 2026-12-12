@@ -1,0 +1,345 @@
+import type { WebSocket } from "ws";
+import type { Config } from "./config.js";
+import { bcp47, detectCallerLanguage } from "./language.js";
+import { isAbortError, type LlmClient } from "./llm.js";
+import { LatencyTracker, roundMs } from "./latency.js";
+import { fallbackLines } from "./models.js";
+import { fallbackLine, goodbyeLine, HINTS, silenceNudge, systemPrompt } from "./persona.js";
+import { maskCaller } from "./rateLimit.js";
+import { Session } from "./session.js";
+
+const SILENCE_NUDGE_MS = 30_000;
+const SILENCE_HANGUP_MS = 25_000;
+
+export type LiveCall = {
+  session: Session;
+  caller: string;
+  callSid: string;
+};
+
+type SetupMessage = {
+  type: "setup";
+  sessionId?: string;
+  callSid?: string;
+  from?: string;
+  to?: string;
+  connectionType?: string;
+  customParameters?: Record<string, string>;
+};
+
+type PromptMessage = {
+  type: "prompt";
+  voicePrompt?: string;
+  lang?: string;
+  last?: boolean;
+};
+
+type InterruptMessage = {
+  type: "interrupt";
+  utteranceUntilInterrupt?: string;
+  durationUntilInterruptMs?: number;
+};
+
+export type RelayDeps = {
+  config: Config;
+  llm: LlmClient;
+  tracker: LatencyTracker;
+  log: (line: string) => void;
+  calls: Map<string, LiveCall>;
+  onAdopt: (callSid: string, from: string | undefined, reserved: boolean) => boolean;
+  onRelease: (callSid: string) => void;
+};
+
+type Outbound = {
+  type: string;
+  token?: string;
+  last?: boolean;
+  lang?: string;
+  ttsLanguage?: string;
+  transcriptionLanguage?: string;
+  hints?: string;
+  handoffData?: string;
+};
+
+function warnModel(deps: RelayDeps, summary: { avgFirstSpokenMs: number; failures: number; empties: number }): void {
+  if (deps.tracker.consumeWarning()) {
+    deps.log(
+      `[yai] average time to first spoken token is ${roundMs(summary.avgFirstSpokenMs)}ms, over 2000ms. Benchmark a fallback, set NVIDIA_MODEL, and restart:`,
+    );
+    for (const line of fallbackLines()) deps.log(`[yai]   ${line}`);
+  }
+  if (deps.tracker.consumeBrokenWarning()) {
+    deps.log(
+      `[yai] model ${deps.config.nvidiaModel} is broken on this key (failed=${summary.failures} empty=${summary.empties}). Benchmark a fallback, set NVIDIA_MODEL, and restart:`,
+    );
+    for (const line of fallbackLines()) deps.log(`[yai]   ${line}`);
+  }
+}
+
+export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
+  let chain: Promise<void> = Promise.resolve();
+  let call: LiveCall | undefined;
+  let inflight: AbortController | undefined;
+  let clearSilence: (() => void) | undefined;
+  let clearDuration: (() => void) | undefined;
+  let nudged = false;
+  let closed = false;
+
+  const send = (message: Outbound): void => {
+    if (ws.readyState !== ws.OPEN) return;
+    ws.send(JSON.stringify(message));
+  };
+
+  const stopSilence = (): void => {
+    clearSilence?.();
+    clearSilence = undefined;
+  };
+
+  const armSilence = (): void => {
+    stopSilence();
+    const lang = call?.session.language ?? "th";
+    const wait = nudged ? SILENCE_HANGUP_MS : SILENCE_NUDGE_MS;
+    const timer = setTimeout(() => {
+      if (closed || !call) return;
+      if (!nudged) {
+        nudged = true;
+        const line = silenceNudge(lang);
+        send({ type: "text", token: line, last: true, lang: bcp47(lang) });
+        call.session.commitAssistant(line);
+        armSilence();
+        return;
+      }
+      void finishCall("silence");
+    }, wait);
+    timer.unref?.();
+    clearSilence = () => clearTimeout(timer);
+  };
+
+  const finishCall = async (reason: string): Promise<void> => {
+    if (closed || !call) return;
+    const lang = call.session.language;
+    const line = goodbyeLine(lang);
+    send({ type: "text", token: line, last: true, lang: bcp47(lang) });
+    call.session.commitAssistant(line);
+    send({ type: "end", handoffData: JSON.stringify({ reason }) });
+    closed = true;
+    stopSilence();
+    clearDuration?.();
+    ws.close();
+  };
+
+  const handleInterrupt = (message: InterruptMessage): void => {
+    const heard = message.utteranceUntilInterrupt ?? "";
+    deps.log(
+      `[yai] interrupt call=${call?.callSid ?? "?"} heard=${JSON.stringify(heard).slice(0, 120)} after=${message.durationUntilInterruptMs ?? "?"}ms`,
+    );
+    inflight?.abort();
+    call?.session.hearOnly(heard);
+    if (call && !closed) armSilence();
+  };
+
+  const handleSetup = (message: SetupMessage): void => {
+    const sessionId = message.sessionId || message.callSid || `local-${Date.now()}`;
+    const callSid = message.callSid || sessionId;
+    const reserved = message.customParameters?.rateReserved === "1";
+    if (message.connectionType === "reconnect" && deps.calls.has(sessionId)) {
+      const allowed = deps.onAdopt(callSid, message.from, reserved);
+      if (!allowed) {
+        deps.log(`[yai] rejected reconnect from=${maskCaller(message.from)} reason=rate-limit`);
+        send({
+          type: "text",
+          token: "Yai is busy right now, look-oei. Call again in a little while.",
+          last: true,
+          lang: "en-US",
+        });
+        send({ type: "end", handoffData: JSON.stringify({ reason: "rate-limit" }) });
+        ws.close();
+        return;
+      }
+      call = deps.calls.get(sessionId);
+      deps.log(`[yai] reconnect session=${sessionId} from=${maskCaller(message.from)}`);
+    } else {
+      const allowed = deps.onAdopt(callSid, message.from, reserved);
+      if (!allowed) {
+        deps.log(`[yai] rejected websocket from=${maskCaller(message.from)} reason=rate-limit`);
+        send({
+          type: "text",
+          token: "Yai is busy right now, look-oei. Call again in a little while.",
+          last: true,
+          lang: "en-US",
+        });
+        send({ type: "end", handoffData: JSON.stringify({ reason: "rate-limit" }) });
+        ws.close();
+        return;
+      }
+      call = {
+        session: new Session("th", deps.config.welcomeGreeting),
+        caller: message.from ?? "anonymous",
+        callSid,
+      };
+      deps.calls.set(sessionId, call);
+      deps.log(`[yai] setup session=${sessionId} from=${maskCaller(message.from)}`);
+    }
+    if (!call) return;
+    const minutes = deps.config.maxCallMinutes;
+    if (minutes > 0) {
+      const timer = setTimeout(() => {
+        deps.log(`[yai] max call length reached call=${callSid}`);
+        void finishCall("max-duration");
+      }, minutes * 60 * 1000);
+      timer.unref?.();
+      clearDuration = () => clearTimeout(timer);
+    }
+    armSilence();
+  };
+
+  const handlePrompt = async (message: PromptMessage): Promise<void> => {
+    if (closed || !call) return;
+    if (message.last === false) return;
+    const text = (message.voicePrompt ?? "").trim();
+    if (!text) return;
+
+    inflight?.abort();
+    const ac = new AbortController();
+    inflight = ac;
+    stopSilence();
+    nudged = false;
+
+    const detected = detectCallerLanguage(text, message.lang, call.session.language);
+    call.session.language = detected;
+    const target = bcp47(detected);
+    if (target !== call.session.relayLanguage) {
+      send({
+        type: "language",
+        ttsLanguage: target,
+        transcriptionLanguage: target,
+        hints: HINTS[detected],
+      });
+      call.session.relayLanguage = target;
+      deps.log(`[yai] language ${target} call=${call.callSid}`);
+    }
+
+    call.session.noteUser(text);
+    const started = performance.now();
+    let llmFirst: number | undefined;
+    let spokenAt: number | undefined;
+    let full = "";
+    let sentAny = false;
+
+    const speak = (token: string, last: boolean): void => {
+      if (ac.signal.aborted) return;
+      const outbound: Outbound = { type: "text", token, last };
+      if (!sentAny) outbound.lang = target;
+      sentAny = true;
+      if (spokenAt === undefined && token) spokenAt = performance.now();
+      send(outbound);
+    };
+
+    try {
+      const messages = call.session.messagesForModel(systemPrompt(detected));
+      for await (const chunk of deps.llm.stream(messages, ac.signal)) {
+        if (ac.signal.aborted) return;
+        if (llmFirst === undefined) llmFirst = performance.now();
+        full += chunk;
+        speak(chunk, false);
+      }
+      if (ac.signal.aborted) return;
+      if (!full.trim()) {
+        const summary = deps.tracker.recordEmpty();
+        deps.log(
+          `[yai] ERROR empty reply from ${deps.config.nvidiaModel}. No speakable text. failed=${summary.failures} empty=${summary.empties}`,
+        );
+        warnModel(deps, summary);
+        const line = fallbackLine(detected);
+        speak(line, true);
+        call.session.commitAssistant(line);
+      } else {
+        speak("", true);
+        call.session.commitAssistant(full);
+      }
+      if (llmFirst !== undefined && spokenAt !== undefined) {
+        const timing = {
+          llmFirstTokenMs: llmFirst - started,
+          firstSpokenMs: spokenAt - started,
+          totalMs: performance.now() - started,
+        };
+        const summary = deps.tracker.record(timing);
+        deps.log(
+          `[yai] turn lang=${detected} model=${deps.config.nvidiaModel} llmTtft=${roundMs(timing.llmFirstTokenMs)}ms firstSpoken=${roundMs(timing.firstSpokenMs)}ms total=${roundMs(timing.totalMs)}ms avgFirstSpoken=${roundMs(summary.avgFirstSpokenMs)}ms n=${summary.n} failed=${summary.failures} empty=${summary.empties}`,
+        );
+        warnModel(deps, summary);
+      }
+      armSilence();
+    } catch (err) {
+      if (ac.signal.aborted || isAbortError(err) || closed) return;
+      const detail = err instanceof Error ? err.message : String(err);
+      const summary = deps.tracker.recordFailure();
+      if (/NVIDIA 404\b/.test(detail)) {
+        deps.log(
+          `[yai] ERROR model ${deps.config.nvidiaModel} returned 404. This NVIDIA key cannot call it. failed=${summary.failures} empty=${summary.empties} ${detail.slice(0, 240)}`,
+        );
+      } else if (/reasoning only/i.test(detail)) {
+        deps.log(
+          `[yai] ERROR model ${deps.config.nvidiaModel} streamed only reasoning_content and no reply text. failed=${summary.failures} empty=${summary.empties}`,
+        );
+      } else {
+        deps.log(
+          `[yai] ERROR model turn failed: ${detail} failed=${summary.failures} empty=${summary.empties}`,
+        );
+      }
+      warnModel(deps, summary);
+      const spoken = full.trim();
+      if (spoken) {
+        speak("", true);
+        call.session.commitAssistant(spoken);
+      } else {
+        const line = fallbackLine(detected);
+        speak(line, true);
+        call.session.commitAssistant(line);
+      }
+      if (!closed) armSilence();
+    } finally {
+      if (inflight === ac) inflight = undefined;
+    }
+  };
+
+  ws.on("message", (data) => {
+    let message: { type?: string };
+    try {
+      message = JSON.parse(data.toString()) as { type?: string };
+    } catch {
+      deps.log("[yai] ignored non-json websocket message");
+      return;
+    }
+    if (message.type === "interrupt") {
+      handleInterrupt(message as InterruptMessage);
+      return;
+    }
+    chain = chain
+      .then(async () => {
+        if (closed) return;
+        if (message.type === "setup") handleSetup(message as SetupMessage);
+        else if (message.type === "prompt") await handlePrompt(message as PromptMessage);
+        else if (message.type === "error") {
+          const description = (message as { description?: string }).description ?? "unknown";
+          deps.log(`[yai] conversation relay error: ${description}`);
+        }
+      })
+      .catch((err: unknown) => {
+        const detail = err instanceof Error ? err.message : String(err);
+        deps.log(`[yai] ERROR websocket handler: ${detail}`);
+      });
+  });
+
+  ws.on("close", () => {
+    closed = true;
+    inflight?.abort();
+    stopSilence();
+    clearDuration?.();
+    if (call) deps.onRelease(call.callSid);
+  });
+
+  ws.on("error", (err) => {
+    deps.log(`[yai] websocket error: ${err.message}`);
+  });
+}

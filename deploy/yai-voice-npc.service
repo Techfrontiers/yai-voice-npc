@@ -1,0 +1,16 @@
+[Unit]
+Description=Yai voice NPC
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/yai-voice-npc
+EnvironmentFile=/opt/yai-voice-npc/.env
+ExecStart=/usr/bin/node /opt/yai-voice-npc/dist/index.js
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

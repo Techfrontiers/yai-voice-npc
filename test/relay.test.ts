@@ -1,0 +1,362 @@
+import assert from "node:assert/strict";
+import { type AddressInfo } from "node:net";
+import test from "node:test";
+import WebSocket from "ws";
+import { loadConfig, type Config } from "../src/config.js";
+import type { ChatMessage, LlmClient } from "../src/llm.js";
+import { createServer, type YaiServer } from "../src/server.js";
+
+class ScriptedLlm implements LlmClient {
+  readonly calls: ChatMessage[][] = [];
+
+  async *stream(messages: ChatMessage[], signal: AbortSignal): AsyncGenerator<string> {
+    this.calls.push(messages.map((message) => ({ ...message })));
+    const user = [...messages].reverse().find((message) => message.role === "user")?.content ?? "";
+    if (user.startsWith("EMPTY")) return;
+    if (user.startsWith("MISSING")) throw new Error("NVIDIA 404: Function not found for account");
+    if (user.startsWith("FAIL")) {
+      yield "Half a sentence. ";
+      throw new Error("NVIDIA 500: boom");
+    }
+    if (user.startsWith("SLOW")) {
+      yield "Heard this. ";
+      await new Promise<void>((resolve, reject) => {
+        if (signal.aborted) {
+          reject(abortError());
+          return;
+        }
+        const timer = setTimeout(resolve, 5_000);
+        signal.addEventListener(
+          "abort",
+          () => {
+            clearTimeout(timer);
+            reject(abortError());
+          },
+          { once: true },
+        );
+      });
+      yield "NOT HEARD";
+      return;
+    }
+    if (/[\u0E00-\u0E7F]/.test(user)) {
+      yield "กินข้าวยังลูกเอ๋ย";
+      return;
+    }
+    yield `You said: ${user}`;
+  }
+}
+
+class Inbox {
+  readonly messages: Array<Record<string, unknown>> = [];
+  private waiters: Array<() => void> = [];
+
+  constructor(ws: WebSocket) {
+    ws.on("message", (data) => {
+      this.messages.push(JSON.parse(data.toString()) as Record<string, unknown>);
+      const pending = this.waiters;
+      this.waiters = [];
+      for (const wake of pending) wake();
+    });
+  }
+
+  texts(): string[] {
+    return this.messages.filter((message) => message.type === "text").map((message) => String(message.token ?? ""));
+  }
+
+  async until(ready: () => boolean, ms = 3_000): Promise<void> {
+    const start = Date.now();
+    while (!ready()) {
+      const left = ms - (Date.now() - start);
+      if (left <= 0) {
+        throw new Error(`timed out waiting for relay messages: ${JSON.stringify(this.messages)}`);
+      }
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, left);
+        this.waiters.push(() => {
+          clearTimeout(timer);
+          resolve();
+        });
+      });
+    }
+  }
+}
+
+test("setup, prompts, language switching, and memory", async () => {
+  const llm = new ScriptedLlm();
+  const { port, close, logs } = await listen(llm);
+  try {
+    const ws = await openSocket(port);
+    const inbox = new Inbox(ws);
+    ws.send(JSON.stringify(setup("VX1")));
+
+    ws.send(JSON.stringify({ type: "prompt", voicePrompt: "still talking", lang: "en-US", last: false }));
+    ws.send(JSON.stringify({ type: "prompt", voicePrompt: "Hello, it is Meena", lang: "en-US", last: true }));
+    await inbox.until(() => inbox.messages.some((message) => message.type === "text" && message.last === true));
+
+    const language = inbox.messages.find((message) => message.type === "language");
+    assert.equal(language?.ttsLanguage, "en-US");
+    assert.equal(language?.transcriptionLanguage, "en-US");
+    const firstText = inbox.messages.find((message) => message.type === "text");
+    assert.equal(firstText?.lang, "en-US");
+    assert.match(inbox.texts().join(""), /Meena/);
+    assert.equal(llm.calls.length, 1);
+    assert.equal(
+      llm.calls[0]?.some((message) => message.role === "user" && message.content === "still talking"),
+      false,
+    );
+
+    const beforeThai = inbox.messages.length;
+    ws.send(JSON.stringify({ type: "prompt", voicePrompt: "กินข้าวยังยาย", lang: "th-TH", last: true }));
+    await inbox.until(
+      () => inbox.messages.slice(beforeThai).some((message) => message.type === "text" && message.last === true),
+    );
+    const thaiSwitch = inbox.messages.slice(beforeThai).find((message) => message.type === "language");
+    assert.equal(thaiSwitch?.ttsLanguage, "th-TH");
+    assert.equal(thaiSwitch?.transcriptionLanguage, "th-TH");
+    assert.match(inbox.texts().join(""), /กินข้าว/);
+    assert.match(llm.calls[1]?.map((message) => message.content).join("\n") ?? "", /Hello, it is Meena/);
+    assert.ok(logs.some((line) => line.includes("avgFirstSpoken=")));
+    ws.close();
+  } finally {
+    await close();
+  }
+});
+
+test("an interrupt keeps the heard words and drops the rest of the reply", async () => {
+  const llm = new ScriptedLlm();
+  const { port, close } = await listen(llm);
+  try {
+    const ws = await openSocket(port);
+    const inbox = new Inbox(ws);
+    ws.send(JSON.stringify(setup("VX2")));
+    ws.send(
+      JSON.stringify({
+        type: "prompt",
+        voicePrompt: "SLOW tell me everything",
+        lang: "en-US",
+        last: true,
+      }),
+    );
+    await inbox.until(() => inbox.texts().some((token) => token.includes("Heard this.")));
+    ws.send(
+      JSON.stringify({
+        type: "interrupt",
+        utteranceUntilInterrupt: "Heard this.",
+        durationUntilInterruptMs: 120,
+      }),
+    );
+    ws.send(JSON.stringify({ type: "prompt", voicePrompt: "And now?", lang: "en-US", last: true }));
+    await inbox.until(() => inbox.texts().some((token) => token.includes("And now?")));
+
+    assert.equal(inbox.texts().some((token) => token.includes("NOT HEARD")), false);
+    const followUp = llm.calls.at(-1) ?? [];
+    const transcript = followUp.map((message) => message.content).join("\n");
+    assert.match(transcript, /Heard this\./);
+    assert.equal(transcript.includes("NOT HEARD"), false);
+    ws.close();
+  } finally {
+    await close();
+  }
+});
+
+test("an empty model reply and a 404 are logged as broken turns", async () => {
+  const llm = new ScriptedLlm();
+  const { port, close, logs } = await listen(llm);
+  try {
+    const ws = await openSocket(port);
+    const inbox = new Inbox(ws);
+    wsSend(ws, setup("VX-empty"));
+    wsSend(ws, { type: "prompt", voicePrompt: "EMPTY please", lang: "en-US", last: true });
+    await inbox.until(() => inbox.messages.some((message) => message.type === "text" && message.last === true));
+    assert.ok(logs.some((line) => line.includes("ERROR empty reply")));
+
+    wsSend(ws, { type: "prompt", voicePrompt: "MISSING model", lang: "en-US", last: true });
+    await inbox.until(() => logs.some((line) => line.includes("returned 404")));
+    assert.ok(logs.some((line) => line.includes("broken on this key")));
+
+    const health = await fetch(`http://127.0.0.1:${port}/health`);
+    const body = (await health.json()) as { failedTurns: number; emptyTurns: number };
+    assert.equal(body.emptyTurns, 1);
+    assert.equal(body.failedTurns, 1);
+    ws.close();
+  } finally {
+    await close();
+  }
+});
+
+test("a model error after a partial reply finalizes that fragment", async () => {
+  const llm = new ScriptedLlm();
+  const { port, close } = await listen(llm);
+  try {
+    const ws = await openSocket(port);
+    const inbox = new Inbox(ws);
+    wsSend(ws, setup("VX-fail"));
+    wsSend(ws, { type: "prompt", voicePrompt: "FAIL please", lang: "en-US", last: true });
+    await inbox.until(() => inbox.messages.some((message) => message.type === "text" && message.last === true));
+    assert.match(inbox.texts().join(""), /Half a sentence/);
+
+    wsSend(ws, { type: "prompt", voicePrompt: "What did you just say?", lang: "en-US", last: true });
+    await inbox.until(() => inbox.texts().some((token) => token.includes("What did you just say?")));
+    const transcript = (llm.calls.at(-1) ?? []).map((message) => message.content).join("\n");
+    assert.match(transcript, /Half a sentence/);
+    ws.close();
+  } finally {
+    await close();
+  }
+});
+
+test("hanging up drops a prompt that was still queued", async () => {
+  const llm = new ScriptedLlm();
+  const { port, close } = await listen(llm);
+  try {
+    const ws = await openSocket(port);
+    const inbox = new Inbox(ws);
+    wsSend(ws, setup("VX-hang"));
+    wsSend(ws, { type: "prompt", voicePrompt: "SLOW keep talking", lang: "en-US", last: true });
+    await inbox.until(() => inbox.texts().some((token) => token.includes("Heard this.")));
+    wsSend(ws, { type: "prompt", voicePrompt: "after hangup", lang: "en-US", last: true });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    ws.close();
+    await new Promise((resolve) => ws.once("close", resolve));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(llm.calls.length, 1);
+    assert.equal(
+      llm.calls.some((messages) => messages.some((message) => message.content.includes("after hangup"))),
+      false,
+    );
+  } finally {
+    await close();
+  }
+});
+
+test("a reconnect keeps the rate-limit slot and the call memory", async () => {
+  const llm = new ScriptedLlm();
+  const { port, close, logs } = await listen(llm, { graceMs: 200, perNumber: "1" });
+  try {
+    const first = await openSocket(port);
+    const inbox = new Inbox(first);
+    const caller = { from: "+15550001111" };
+    wsSend(first, setup("VX-hold", caller));
+    wsSend(first, { type: "prompt", voicePrompt: "My name is Meena", lang: "en-US", last: true });
+    await inbox.until(() => inbox.messages.some((message) => message.type === "text" && message.last === true));
+    first.close();
+    await new Promise((resolve) => first.once("close", resolve));
+
+    const second = await openSocket(port);
+    const again = new Inbox(second);
+    wsSend(second, setup("VX-hold", { ...caller, connectionType: "reconnect" }));
+    const reconnected = Date.now();
+    while (!logs.some((line) => line.includes("reconnect session=VX-hold"))) {
+      if (Date.now() - reconnected > 1_000) throw new Error(`no reconnect log: ${logs.join("\n")}`);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 350));
+
+    const third = await openSocket(port);
+    const blocked = new Inbox(third);
+    wsSend(third, setup("VX-other", caller));
+    wsSend(third, { type: "prompt", voicePrompt: "Can I also talk?", lang: "en-US", last: true });
+    await blocked.until(() => blocked.texts().some((token) => token.includes("busy")));
+
+    wsSend(second, { type: "prompt", voicePrompt: "Do you remember my name?", lang: "en-US", last: true });
+    await again.until(() => again.texts().some((token) => token.includes("remember")));
+    const transcript = (llm.calls.at(-1) ?? []).map((message) => message.content).join("\n");
+    assert.match(transcript, /My name is Meena/);
+    second.close();
+    third.close();
+  } finally {
+    await close();
+  }
+});
+
+test("a reconnect continues the same call memory", async () => {
+  const llm = new ScriptedLlm();
+  const { port, close } = await listen(llm);
+  try {
+    const first = await openSocket(port);
+    const inbox = new Inbox(first);
+    wsSend(first, setup("VX3", { connectionType: "initial" }));
+    wsSend(first, { type: "prompt", voicePrompt: "My name is Meena", lang: "en-US", last: true });
+    await inbox.until(() => inbox.messages.some((message) => message.type === "text" && message.last === true));
+    first.close();
+    await new Promise((resolve) => first.on("close", resolve));
+
+    const second = await openSocket(port);
+    const again = new Inbox(second);
+    wsSend(second, setup("VX3", { connectionType: "reconnect" }));
+    wsSend(second, { type: "prompt", voicePrompt: "What is my name?", lang: "en-US", last: true });
+    await again.until(() => again.messages.some((message) => message.type === "text" && message.last === true));
+    const transcript = (llm.calls.at(-1) ?? []).map((message) => message.content).join("\n");
+    assert.match(transcript, /My name is Meena/);
+    assert.match(transcript, /You said: My name is Meena/);
+    second.close();
+  } finally {
+    await close();
+  }
+});
+
+function setup(sessionId: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    type: "setup",
+    sessionId,
+    callSid: `CA-${sessionId}`,
+    from: "+15555550123",
+    to: "+15555550999",
+    direction: "inbound",
+    customParameters: {},
+    ...extra,
+  };
+}
+
+function wsSend(ws: WebSocket, message: Record<string, unknown>): void {
+  ws.send(JSON.stringify(message));
+}
+
+function abortError(): Error {
+  const error = new Error("aborted");
+  error.name = "AbortError";
+  return error;
+}
+
+async function listen(
+  llm: LlmClient,
+  options: { graceMs?: number; perNumber?: string } = {},
+): Promise<{ port: number; close: () => Promise<void>; logs: string[] }> {
+  const logs: string[] = [];
+  const app = createServer({
+    config: testConfig(options.perNumber),
+    llm,
+    log: (line) => logs.push(line),
+    reconnectGraceMs: options.graceMs,
+  });
+  await new Promise<void>((resolve) => {
+    app.server.listen(0, "127.0.0.1", () => resolve());
+  });
+  const address = app.server.address() as AddressInfo;
+  return { port: address.port, close: () => closeQuietly(app), logs };
+}
+
+function testConfig(perNumber = "5"): Config {
+  return loadConfig({
+    PORT: "0",
+    NVIDIA_API_KEY: "test",
+    ELEVENLABS_VOICE_ID: "ABCDEFGHIJKLMNOPQRST",
+    TWILIO_AUTH_TOKEN: "",
+    MAX_CALLS_PER_NUMBER_PER_HOUR: "20",
+    MAX_CONCURRENT_CALLS: "10",
+    MAX_CONCURRENT_PER_NUMBER: perNumber,
+    MAX_CALL_MINUTES: "0",
+  });
+}
+
+function openSocket(port: number): Promise<WebSocket> {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+    ws.once("open", () => resolve(ws));
+    ws.once("error", reject);
+  });
+}
+
+async function closeQuietly(app: YaiServer): Promise<void> {
+  await app.close().catch(() => undefined);
+}
