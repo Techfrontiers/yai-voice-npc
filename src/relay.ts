@@ -177,6 +177,10 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
         caller: message.from ?? "anonymous",
         callSid,
       };
+      if ((message.from ?? "").toLowerCase().startsWith("client:")) {
+        call.session.language = "th";
+        call.session.relayLanguage = "th-TH";
+      }
       deps.calls.set(sessionId, call);
       deps.log(`[yai] setup session=${sessionId} from=${maskCaller(message.from)}`);
     }
