@@ -4,7 +4,9 @@ import { DEFAULT_MODEL } from "./models.js";
 export const VOICE_PLACEHOLDER = "PLACEHOLDER_OLDER_FEMALE_VOICE_ID";
 
 export type Config = {
+  host: string;
   port: number;
+  twilioAccountSid: string;
   nvidiaApiKey: string;
   nvidiaModel: string;
   nvidiaBaseUrl: string;
@@ -30,7 +32,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const twilioAuthToken = strFrom(env, "TWILIO_AUTH_TOKEN");
   const skipFlag = strFrom(env, "SKIP_SIGNATURE_VALIDATION") === "true";
   return {
+    host: strFrom(env, "HOST", "0.0.0.0"),
     port: numFrom(env, "PORT", 8080),
+    twilioAccountSid: strFrom(env, "TWILIO_ACCOUNT_SID"),
     nvidiaApiKey: strFrom(env, "NVIDIA_API_KEY"),
     nvidiaModel: strFrom(env, "NVIDIA_MODEL", DEFAULT_MODEL),
     nvidiaBaseUrl: strFrom(env, "NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1").replace(/\/$/, ""),

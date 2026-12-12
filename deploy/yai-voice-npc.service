@@ -5,11 +5,9 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-User=yai
-WorkingDirectory=/opt/yai
-Environment=NODE_ENV=production
-EnvironmentFile=/opt/yai/.env
-ExecStart=/usr/bin/node /opt/yai/dist/index.js
+WorkingDirectory=/opt/yai-voice-npc
+EnvironmentFile=/opt/yai-voice-npc/.env
+ExecStart=/usr/bin/node /opt/yai-voice-npc/dist/index.js
 Restart=always
 RestartSec=3
 NoNewPrivileges=true

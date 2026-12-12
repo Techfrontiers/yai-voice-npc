@@ -27,8 +27,8 @@ const llm = new NvidiaLlm({
 
 const { server } = createServer({ config, llm });
 
-server.listen(config.port, "0.0.0.0", () => {
-  console.log(`[yai] listening on :${config.port}`);
+server.listen(config.port, config.host, () => {
+  console.log(`[yai] listening on ${config.host}:${config.port}`);
   console.log(`[yai] model ${config.nvidiaModel}`);
   console.log(
     `[yai] fallbacks (benchmark each before switching): ${FALLBACK_MODELS.map((model) => model.id).join(", ")}`,

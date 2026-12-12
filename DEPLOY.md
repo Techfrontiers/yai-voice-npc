@@ -9,6 +9,101 @@ billed by us. Keep auto-recharge off.
 The $25 Twilio balance is a permanent balance. It does not expire. The promo
 code itself had a redeem-by date; the redeemed credit does not.
 
+## NexNodo (systemd + nginx)
+
+The box is already prepared. Code lives at `/opt/yai-voice-npc`. nginx
+serves `https://yai.sydear.space` and proxies to `127.0.0.1:28100`, including
+WebSocket upgrades. A placeholder in `server/` is what systemd runs today.
+These steps replace that process with this app. Do this after this branch is
+on `main`. Node v24 is installed. Docker is not required.
+
+```bash
+cd /opt/yai-voice-npc
+git fetch origin
+git checkout main
+git pull origin main
+npm ci --include=dev
+npm run build
+```
+
+`npm ci --include=dev` keeps `tsx`, which `npm run simulate` needs, even
+when `NODE_ENV=production`.
+
+Create or edit `/opt/yai-voice-npc/.env` (never commit it). These values
+must be set:
+
+```bash
+PORT=28100
+HOST=127.0.0.1
+PUBLIC_HTTP_URL=https://yai.sydear.space
+PUBLIC_WS_URL=wss://yai.sydear.space/ws
+NODE_ENV=production
+```
+
+Also set `NVIDIA_API_KEY`, `TWILIO_AUTH_TOKEN`, and `ELEVENLABS_VOICE_ID`.
+`TWILIO_ACCOUNT_SID` is optional. The server accepts it and does not use it.
+`HOST=127.0.0.1` keeps the process off the public interface. nginx is the
+only client. Leave `HOST` at `0.0.0.0` only for Docker.
+
+Replace the placeholder unit. If the current unit has a `User=` line, keep
+that line so the process can still read `.env`. Otherwise this file is the
+whole unit. It is also in `deploy/yai-voice-npc.service`.
+
+```ini
+[Unit]
+Description=Yai voice NPC
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/yai-voice-npc
+EnvironmentFile=/opt/yai-voice-npc/.env
+ExecStart=/usr/bin/node /opt/yai-voice-npc/dist/index.js
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+sudo cp deploy/yai-voice-npc.service /etc/systemd/system/yai-voice-npc.service
+sudo systemctl daemon-reload
+sudo systemctl restart yai-voice-npc
+sudo systemctl status yai-voice-npc
+```
+
+Check health on the loopback port and through nginx. Both must show
+`"ok":true` and `"service":"yai"`.
+
+```bash
+curl -s http://127.0.0.1:28100/health
+curl -s https://yai.sydear.space/health
+```
+
+Daily test, no Twilio minutes. From the repo, with the service already up,
+this opens a text WebSocket to `127.0.0.1:28100` and signs it with
+`TWILIO_AUTH_TOKEN` over `PUBLIC_WS_URL`, which is what the process checks.
+
+```bash
+cd /opt/yai-voice-npc
+npm run simulate
+```
+
+To go through nginx instead:
+
+```bash
+YAI_URL=https://yai.sydear.space npm run simulate
+```
+
+Logs:
+
+```bash
+journalctl -u yai-voice-npc -f
+```
+
 ## 1. What has to be in `.env`
 
 Copy the example and fill it in on the server. Do not commit `.env`.
@@ -23,16 +118,20 @@ Required:
 - `TWILIO_AUTH_TOKEN` — Twilio console, Account, API keys & tokens
 - `ELEVENLABS_VOICE_ID` — 20-character ElevenLabs voice id for an older woman.
   See the note in `.env.example`. The server appends `-v4`.
-- `PUBLIC_HTTP_URL` — `https://yai.example.com` (your real host, no path)
-- `PUBLIC_WS_URL` — `wss://yai.example.com/ws` (this exact string is what
+- `PUBLIC_HTTP_URL` — `https://yai.sydear.space` (no path)
+- `PUBLIC_WS_URL` — `wss://yai.sydear.space/ws` (this exact string is what
   Twilio signs)
 
-`NODE_ENV=production` refuses to boot if any of those are missing or if
+`HOST` is `127.0.0.1` on NexNodo and `0.0.0.0` for Docker. `TWILIO_ACCOUNT_SID`
+is optional. The server accepts it and does not use it.
+
+`NODE_ENV=production` refuses to boot if any of the required values are missing or if
 signature checks are turned off. That is deliberate.
 
-## 2. Run it
+## 2. Alternative: Docker
 
-Docker is the path to leave it up. From the repo directory:
+NexNodo does not use Docker. This path is for another machine. From the
+repo directory:
 
 ```bash
 docker compose up -d --build
@@ -57,27 +156,17 @@ Watch the latency lines:
 docker compose logs -f yai
 ```
 
-### Without Docker
+Inside the container the process keeps the default `HOST=0.0.0.0`. Compose
+publishes that port on `127.0.0.1` only. A container that binds `127.0.0.1`
+cannot be reached through the published port.
 
-On the server, with Node 22:
-
-```bash
-npm ci
-npm run build
-sudo useradd --system --home /opt/yai --shell /usr/sbin/nologin yai || true
-sudo mkdir -p /opt/yai
-sudo cp -r dist package.json package-lock.json node_modules /opt/yai/
-sudo cp .env /opt/yai/.env
-sudo cp deploy/yai.service /etc/systemd/system/yai.service
-sudo systemctl daemon-reload
-sudo systemctl enable --now yai
-sudo systemctl status yai
-```
-
-The unit restarts the process if it exits. `Environment=NODE_ENV=production`
-is set in the unit file.
+The systemd file to copy on NexNodo is `deploy/yai-voice-npc.service`.
 
 ## 3. Put TLS in front
+
+NexNodo already has this: nginx, a Let's Encrypt certificate, and a
+WebSocket upgrade for `yai.sydear.space`. Leave that config alone. The rest
+of this section is for a different host.
 
 Twilio needs a public `https://` webhook and a `wss://` socket with a real
 certificate. Use one hostname and keep it until 16 February 2027. A temporary
