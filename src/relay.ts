@@ -61,6 +61,21 @@ type Outbound = {
   handoffData?: string;
 };
 
+function warnModel(deps: RelayDeps, summary: { avgFirstSpokenMs: number; failures: number; empties: number }): void {
+  if (deps.tracker.consumeWarning()) {
+    deps.log(
+      `[yai] average time to first spoken token is ${roundMs(summary.avgFirstSpokenMs)}ms, over 2000ms. Benchmark a fallback, set NVIDIA_MODEL, and restart:`,
+    );
+    for (const line of fallbackLines()) deps.log(`[yai]   ${line}`);
+  }
+  if (deps.tracker.consumeBrokenWarning()) {
+    deps.log(
+      `[yai] model ${deps.config.nvidiaModel} is broken on this key (failed=${summary.failures} empty=${summary.empties}). Benchmark a fallback, set NVIDIA_MODEL, and restart:`,
+    );
+    for (const line of fallbackLines()) deps.log(`[yai]   ${line}`);
+  }
+}
+
 export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
   let chain: Promise<void> = Promise.resolve();
   let call: LiveCall | undefined;
@@ -230,6 +245,11 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
       }
       if (ac.signal.aborted) return;
       if (!full.trim()) {
+        const summary = deps.tracker.recordEmpty();
+        deps.log(
+          `[yai] ERROR empty reply from ${deps.config.nvidiaModel}. No speakable text. failed=${summary.failures} empty=${summary.empties}`,
+        );
+        warnModel(deps, summary);
         const line = fallbackLine(detected);
         speak(line, true);
         call.session.commitAssistant(line);
@@ -245,20 +265,29 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
         };
         const summary = deps.tracker.record(timing);
         deps.log(
-          `[yai] turn lang=${detected} model=${deps.config.nvidiaModel} llmTtft=${roundMs(timing.llmFirstTokenMs)}ms firstSpoken=${roundMs(timing.firstSpokenMs)}ms total=${roundMs(timing.totalMs)}ms avgFirstSpoken=${roundMs(summary.avgFirstSpokenMs)}ms n=${summary.n}`,
+          `[yai] turn lang=${detected} model=${deps.config.nvidiaModel} llmTtft=${roundMs(timing.llmFirstTokenMs)}ms firstSpoken=${roundMs(timing.firstSpokenMs)}ms total=${roundMs(timing.totalMs)}ms avgFirstSpoken=${roundMs(summary.avgFirstSpokenMs)}ms n=${summary.n} failed=${summary.failures} empty=${summary.empties}`,
         );
-        if (deps.tracker.consumeWarning()) {
-          deps.log(
-            `[yai] average time to first spoken token is ${roundMs(summary.avgFirstSpokenMs)}ms, over 2000ms. Set NVIDIA_MODEL to a fallback and restart:`,
-          );
-          for (const line of fallbackLines()) deps.log(`[yai]   ${line}`);
-        }
+        warnModel(deps, summary);
       }
       armSilence();
     } catch (err) {
       if (ac.signal.aborted || isAbortError(err) || closed) return;
       const detail = err instanceof Error ? err.message : String(err);
-      deps.log(`[yai] ERROR model turn failed: ${detail}`);
+      const summary = deps.tracker.recordFailure();
+      if (/NVIDIA 404\b/.test(detail)) {
+        deps.log(
+          `[yai] ERROR model ${deps.config.nvidiaModel} returned 404. This NVIDIA key cannot call it. failed=${summary.failures} empty=${summary.empties} ${detail.slice(0, 240)}`,
+        );
+      } else if (/reasoning only/i.test(detail)) {
+        deps.log(
+          `[yai] ERROR model ${deps.config.nvidiaModel} streamed only reasoning_content and no reply text. failed=${summary.failures} empty=${summary.empties}`,
+        );
+      } else {
+        deps.log(
+          `[yai] ERROR model turn failed: ${detail} failed=${summary.failures} empty=${summary.empties}`,
+        );
+      }
+      warnModel(deps, summary);
       const spoken = full.trim();
       if (spoken) {
         speak("", true);

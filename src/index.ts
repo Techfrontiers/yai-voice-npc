@@ -1,7 +1,7 @@
 import { devWarnings, loadConfig, productionProblems } from "./config.js";
 import { loadEnvFile } from "./env.js";
 import { NvidiaLlm } from "./llm.js";
-import { FALLBACK_MODELS } from "./models.js";
+import { FALLBACK_MODELS, UNAVAILABLE_MODELS } from "./models.js";
 import { createServer } from "./server.js";
 
 loadEnvFile();
@@ -30,6 +30,11 @@ const { server } = createServer({ config, llm });
 server.listen(config.port, "0.0.0.0", () => {
   console.log(`[yai] listening on :${config.port}`);
   console.log(`[yai] model ${config.nvidiaModel}`);
-  console.log(`[yai] fallbacks: ${FALLBACK_MODELS.map((model) => model.id).join(", ")}`);
+  console.log(
+    `[yai] fallbacks (benchmark each before switching): ${FALLBACK_MODELS.map((model) => model.id).join(", ")}`,
+  );
+  console.log(
+    `[yai] not usable on the measured free key: ${UNAVAILABLE_MODELS.map((model) => model.id).join(", ")}`,
+  );
   console.log("[yai] voice webhook POST /voice  websocket /ws  health GET /health");
 });

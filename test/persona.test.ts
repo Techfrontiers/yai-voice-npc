@@ -11,5 +11,10 @@ test("the prompt stays in character and switches language", () => {
   assert.match(english, /look-oei/);
   assert.match(english, /English/);
   assert.match(thai, /Never say you are an AI/);
+  assert.match(thai, /did not say it/);
+  assert.match(thai, /จ้ะ/);
+  assert.match(thai, /ครับ/);
+  assert.match(english, /story from when you were little/);
+  assert.match(english, /grammatical/);
   assert.equal(english.includes("Reply entirely in natural, warm spoken Thai"), false);
 });

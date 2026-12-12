@@ -1,36 +1,74 @@
 /**
- * Small models on the free NVIDIA API (https://integrate.api.nvidia.com/v1/models).
- * The default is the smallest catalog model that is actually built for Thai.
- * Switch by setting NVIDIA_MODEL and restarting. Never point this at a 100B+ model.
+ * Models on the free NVIDIA API (https://integrate.api.nvidia.com/v1).
+ * /v1/models lists more than a key can call. Switch with NVIDIA_MODEL and a
+ * restart, and benchmark the candidate on this key first. Never use a 100B+ model.
  */
 
-export const DEFAULT_MODEL = "google/gemma-3-4b-it";
+export const DEFAULT_MODEL = "nvidia/nemotron-3.5-bolt-e4b";
 
 export const DEFAULT_MODEL_WHY =
-  "Gemma 3 4B is on the free NVIDIA catalog, small enough that a one-to-three sentence reply should start speaking in under two seconds, and trained for 140+ languages including Thai. The 1B Gemma is English-only, so 4B is the smallest Gemma that can answer a Thai test call. Faster English-first models are listed as fallbacks, not the default, because the owner tests in Thai.";
+  "Measured on the owner's free NVIDIA key with the full persona (commit cf02f51, before this prompt change). Thai time-to-first-token averaged 742ms (556–1238). English averaged 1263ms, or 963ms without one 5169ms outlier. Language switching and in-call memory worked. Gemma 3 4B and 12B are listed by /v1/models but return 404 on this key.";
 
-export type FallbackModel = {
+export type ModelNote = {
   id: string;
   why: string;
 };
 
-export const FALLBACK_MODELS: readonly FallbackModel[] = [
+/** Candidates that produced reply text. Benchmark again before switching. */
+export const FALLBACK_MODELS: readonly ModelNote[] = [
   {
-    id: "nvidia/nemotron-3.5-bolt-e4b",
-    why: "Fastest small model on the free API in public probes (about 120ms to the first token). English-first; the model card also lists Spanish, French, German, Italian, and Japanese. Switch to it when English turns average over 2 seconds. Listen to a Thai call before leaving it on for judging — Thai is not its design target.",
+    id: "poolside/laguna-xs-2.1",
+    why: "Produced a real reply on the owner's key. Time-to-first-token was about 2.2s, over the 2 second line. Benchmark it again before switching.",
   },
   {
-    id: "thinkingmachines/inkling-2-mini",
-    why: "Smallest-named general model on the current catalog. Benchmark it before relying on it, and run a Thai simulate. Drop it if the catalog returns 404.",
+    id: "thinkingmachines/inkling-2-small",
+    why: "Produced a real reply, but about 6.9s to the first token. Benchmark it again before switching. Too slow to leave on for a phone call.",
+  },
+];
+
+/**
+ * Listed or tried, and not usable on the measured free key.
+ * Kept so nobody switches to them without a fresh bench that succeeds.
+ */
+export const UNAVAILABLE_MODELS: readonly ModelNote[] = [
+  {
+    id: "google/gemma-3-4b-it",
+    why: "Listed in /v1/models, but this key gets 404 Function not found.",
   },
   {
     id: "google/gemma-3-12b-it",
-    why: "Same Gemma 3 family as the default, 12B instead of 4B, with stronger multilingual scores. Still far from the largest catalog models. Use it only when the 4B voice sounds thin and the benchmark shows time-to-first-token under 2 seconds.",
+    why: "Listed in /v1/models, but this key gets 404 Function not found.",
+  },
+  {
+    id: "thinkingmachines/inkling-2-mini",
+    why: "Streams only reasoning_content and never produces reply text within max_tokens.",
+  },
+  {
+    id: "minimaxai/minimax-m3.1-flash",
+    why: "Reasoning only, no reply text, on the owner's bench.",
+  },
+  {
+    id: "nvidia/nemotron-3.5-lightning-30b-a3b",
+    why: "Reasoning only, no reply text, on the owner's bench.",
+  },
+  {
+    id: "stepfun-ai/step-5-preview",
+    why: "Reasoning only, no reply text, on the owner's bench.",
+  },
+  {
+    id: "z-ai/glm-5.3-flash",
+    why: "Timed out on the owner's bench.",
+  },
+  {
+    id: "nvidia/riva-translate-4b-instruct-v2",
+    why: "Translated the prompt instead of answering as Yai.",
   },
 ];
 
 export const BUDGET_MS = 2000;
 
 export function fallbackLines(): string[] {
-  return FALLBACK_MODELS.map((model) => `${model.id} — ${model.why}`);
+  return FALLBACK_MODELS.map(
+    (model) => `${model.id} — ${model.why} Benchmark it on this key before switching.`,
+  );
 }

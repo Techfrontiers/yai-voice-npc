@@ -17,3 +17,15 @@ test("prints a running average and flags a first-spoken average over 2 seconds",
   assert.equal(tracker.consumeWarning(), true);
   assert.equal(tracker.consumeWarning(), false);
 });
+
+test("failed and empty turns are counted and can warn once", () => {
+  const tracker = new LatencyTracker();
+  const failed = tracker.recordFailure();
+  assert.equal(failed.failures, 1);
+  assert.equal(failed.broken, true);
+  assert.equal(tracker.consumeBrokenWarning(), true);
+  assert.equal(tracker.consumeBrokenWarning(), false);
+  const empty = tracker.recordEmpty();
+  assert.equal(empty.empties, 1);
+  assert.equal(empty.n, 0);
+});

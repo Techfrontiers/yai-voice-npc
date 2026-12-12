@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
 import { loadEnvFile } from "../src/env.js";
+import { fallbackLine } from "../src/persona.js";
 
 loadEnvFile();
 
@@ -32,6 +33,9 @@ const turns = [
   { lang: "en-US", text: "What name did I just tell you?" },
 ];
 
+const fallbackReplies = new Set([fallbackLine("th"), fallbackLine("en")]);
+const serverErrors: string[] = [];
+
 let child: ChildProcess | undefined;
 let exitCode = 0;
 
@@ -43,7 +47,7 @@ try {
       env: { ...process.env, PORT: String(port), SKIP_SIGNATURE_VALIDATION: "true" },
       stdio: ["ignore", "pipe", "pipe"],
     });
-    pipe(child, "yai");
+    pipe(child);
     const up = await waitForHealth(port, 20_000);
     if (!up) {
       console.error("Yai did not start. Is the port busy, or is tsx installed (npm install)?");
@@ -73,8 +77,14 @@ try {
       console.log(`\nYou (${turn.lang}): ${turn.text}`);
       const reply = await say(ws, turn.text, turn.lang);
       console.log(`Yai: ${reply}`);
-      if (!reply.trim()) {
-        console.error("Yai returned an empty reply.");
+      if (!reply.trim() || fallbackReplies.has(reply.trim())) {
+        console.error(
+          reply.trim()
+            ? `Yai failed this turn. The reply was the error fallback, not a model answer: ${JSON.stringify(reply)}`
+            : "Yai returned an empty reply.",
+        );
+        if (serverErrors.length > 0) console.error(serverErrors.join("\n"));
+        else console.error("No server ERROR line was captured. If Yai was already running, read its log.");
         exitCode = 1;
         break;
       }
@@ -97,9 +107,16 @@ try {
 
 process.exit(exitCode);
 
-function pipe(proc: ChildProcess, name: string): void {
-  proc.stdout?.on("data", (chunk: Buffer) => process.stdout.write(`[${name}] ${chunk.toString()}`));
-  proc.stderr?.on("data", (chunk: Buffer) => process.stderr.write(`[${name}] ${chunk.toString()}`));
+function pipe(proc: ChildProcess): void {
+  const take = (chunk: Buffer, dest: NodeJS.WriteStream) => {
+    const text = chunk.toString();
+    dest.write(text);
+    for (const line of text.split("\n")) {
+      if (line.includes("ERROR")) serverErrors.push(line.trim());
+    }
+  };
+  proc.stdout?.on("data", (chunk: Buffer) => take(chunk, process.stdout));
+  proc.stderr?.on("data", (chunk: Buffer) => take(chunk, process.stderr));
 }
 
 async function healthy(target: number): Promise<boolean> {

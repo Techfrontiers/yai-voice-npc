@@ -98,14 +98,29 @@ function partialTagSuffix(text: string, tag: string): number {
   return 0;
 }
 
-export function contentFromChunk(parsed: unknown): string {
-  if (!parsed || typeof parsed !== "object") return "";
+export function hasReasoning(parsed: unknown): boolean {
+  const delta = deltaOf(parsed);
+  if (!delta) return false;
+  const reasoning =
+    (delta as { reasoning_content?: unknown; reasoning?: unknown }).reasoning_content ??
+    (delta as { reasoning?: unknown }).reasoning;
+  return typeof reasoning === "string" && reasoning.trim().length > 0;
+}
+
+function deltaOf(parsed: unknown): object | undefined {
+  if (!parsed || typeof parsed !== "object") return undefined;
   const choice = (parsed as { choices?: unknown[] }).choices?.[0];
-  if (!choice || typeof choice !== "object") return "";
+  if (!choice || typeof choice !== "object") return undefined;
   const delta =
     (choice as { delta?: unknown; message?: unknown }).delta ??
     (choice as { message?: unknown }).message;
-  if (!delta || typeof delta !== "object") return "";
+  if (!delta || typeof delta !== "object") return undefined;
+  return delta;
+}
+
+export function contentFromChunk(parsed: unknown): string {
+  const delta = deltaOf(parsed);
+  if (!delta) return "";
   const content = (delta as { content?: unknown }).content;
   if (typeof content === "string") return content;
   if (Array.isArray(content)) {

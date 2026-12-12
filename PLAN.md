@@ -63,15 +63,19 @@ voice follow. Built for Track 2: Voice-First NPC.
   https://www.twilio.com/docs/voice/conversationrelay/voice-configuration
 - **LLM.** NVIDIA's free OpenAI-compatible API
   (`https://integrate.api.nvidia.com/v1`, key `NVIDIA_API_KEY`). Default
-  model `google/gemma-3-4b-it`: small, on the catalog, and trained for 140+
-  languages including Thai. The 1B Gemma is English-only. Responses are
-  streamed. The model is `NVIDIA_MODEL`, so switching is a restart.
+  model `nvidia/nemotron-3.5-bolt-e4b`, measured on the owner's key: Thai
+  first token about 742ms, English about 1s. `google/gemma-3-4b-it` and
+  `google/gemma-3-12b-it` are listed by `/v1/models` but return 404 on this
+  key. Responses are streamed. The model is `NVIDIA_MODEL`, so switching is
+  a restart. Benchmark any candidate first (`NVIDIA_BENCH_PERSONA=1 npm run bench`).
 - **Latency.** Each turn logs time-to-first-token, time to the first spoken
-  token, total time, and the running average. If the average time to the
-  first spoken token is over 2 seconds, switch models. Fallbacks:
-  `nvidia/nemotron-3.5-bolt-e4b` (fastest, English-first — check Thai),
-  `thinkingmachines/inkling-2-mini`, `google/gemma-3-12b-it` (stronger, still
-  not a giant). `npm run bench` measures them from the command line.
+  token, total time, and the running average. Failed and empty turns are
+  counted and shown on `/health`. If the average first spoken token is over
+  2 seconds, or the model 404s or returns nothing, switch models. Fallbacks
+  that produced text on this key, both over 2 seconds and each needing a
+  fresh bench: `poolside/laguna-xs-2.1` (~2.2s), `thinkingmachines/inkling-2-small`
+  (~6.9s). Not usable here: Gemma 3 4B and 12B (404), `inkling-2-mini`
+  (reasoning only).
 - **Language.** Detected per turn from the transcript and from Conversation
   Relay's `lang`. A `language` message switches TTS and STT (`th-TH` or
   `en-US`). The session starts on `multi` so the first utterance can be

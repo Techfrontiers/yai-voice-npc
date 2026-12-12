@@ -31,11 +31,11 @@ sees text:
 5. If the caller switches language, the server sends a `language` message so
    both TTS and STT follow.
 
-The default model is `google/gemma-3-4b-it`. It is on the free NVIDIA API,
-small enough to aim for a first spoken token under two seconds, and trained
-for 140+ languages including Thai. The 1B Gemma is English-only, so 4B is the
-smallest Gemma that can take a Thai test call. Larger catalog models are
-intentionally not used.
+The default model is `nvidia/nemotron-3.5-bolt-e4b`. On the owner's free
+NVIDIA key, with the full persona, Thai time-to-first-token averaged 742ms
+and English about a second. `google/gemma-3-4b-it` and `google/gemma-3-12b-it`
+show up in `/v1/models` but return 404 for this key. Larger catalog models
+are not used.
 
 ## What you need to provide
 
@@ -111,33 +111,38 @@ Every completed turn logs time-to-first-token from the model, time to the
 first text token sent toward TTS, the total time, and the running average:
 
 ```text
-[yai] turn lang=th model=google/gemma-3-4b-it llmTtft=380ms firstSpoken=410ms total=1100ms avgFirstSpoken=410ms n=3
+[yai] turn lang=th model=nvidia/nemotron-3.5-bolt-e4b llmTtft=742ms firstSpoken=780ms total=1400ms avgFirstSpoken=742ms n=3 failed=0 empty=0
 ```
 
-The average resets when the process restarts. If the average time to the
-first spoken token goes over **2 seconds**, the log names the fallbacks and
-tells you to change `NVIDIA_MODEL` and restart. That is the whole switch:
-one environment variable, then `docker compose up -d` or a service restart.
+`GET /health` reports `turns`, `failedTurns`, `emptyTurns`, and
+`avgFirstSpokenMs`. A 404, a reasoning-only stream, or an empty reply is
+logged as `ERROR` and counted. The average resets when the process restarts.
 
-Benchmark the candidates from this machine (or from NexNodo, which is what
-matters):
+If the average time to the first spoken token goes over **2 seconds**, or the
+model starts failing, the log names the fallbacks. Switching is one
+environment variable, then a restart. Benchmark that model on this key
+before you leave it on. An empty bench reply is a failure, not a time.
 
 ```bash
 npm run bench
-NVIDIA_BENCH_MODELS=google/gemma-3-4b-it npm run bench
+NVIDIA_BENCH_PERSONA=1 npm run bench
+NVIDIA_BENCH_MODELS=poolside/laguna-xs-2.1 npm run bench
 ```
 
 The script skips with exit 0 when `NVIDIA_API_KEY` is unset. It measures two
-short runs of an English prompt and a Thai prompt. `max_tokens` is 40 in the
-benchmark so the total time is not a long essay.
+short runs of an English prompt and a Thai prompt. `NVIDIA_BENCH_PERSONA=1`
+sends Yai's real system prompt plus a short history, with `max_tokens` 100,
+so the numbers are closer to a phone turn.
 
-Fallbacks, all smaller than the giant models on the catalog:
+Fallbacks that produced speech on the owner's key. Both were slower than 2
+seconds. Measure them again before switching:
 
-| Model | When to try it |
+| Model | What the owner's bench saw |
 | --- | --- |
-| `nvidia/nemotron-3.5-bolt-e4b` | Fastest small model in public probes (about 120ms to the first token). English-first. Listen to a Thai call before leaving it on for judging. |
-| `thinkingmachines/inkling-2-mini` | Smallest-named general model currently listed. Benchmark it; drop it if the catalog returns 404. |
-| `google/gemma-3-12b-it` | Same family as the default, stronger multilingual scores. Use it only if 4B sounds thin and the benchmark is still under 2 seconds. |
+| `poolside/laguna-xs-2.1` | Real reply, about 2.2s to the first token. |
+| `thinkingmachines/inkling-2-small` | Real reply, about 6.9s to the first token. |
+
+Not usable on that free key: `google/gemma-3-4b-it` and `google/gemma-3-12b-it` (404 even though `/v1/models` lists them), `thinkingmachines/inkling-2-mini` (reasoning only, no reply text). Also tried and worse: `minimax-m3.1-flash`, `nemotron-3.5-lightning-30b-a3b`, and `step-5-preview` (reasoning only), `glm-5.3-flash` (timeout), `riva-translate-4b-instruct-v2` (translated instead of answering).
 
 ## Deploy
 

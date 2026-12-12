@@ -12,6 +12,8 @@ class ScriptedLlm implements LlmClient {
   async *stream(messages: ChatMessage[], signal: AbortSignal): AsyncGenerator<string> {
     this.calls.push(messages.map((message) => ({ ...message })));
     const user = [...messages].reverse().find((message) => message.role === "user")?.content ?? "";
+    if (user.startsWith("EMPTY")) return;
+    if (user.startsWith("MISSING")) throw new Error("NVIDIA 404: Function not found for account");
     if (user.startsWith("FAIL")) {
       yield "Half a sentence. ";
       throw new Error("NVIDIA 500: boom");
@@ -151,6 +153,31 @@ test("an interrupt keeps the heard words and drops the rest of the reply", async
     const transcript = followUp.map((message) => message.content).join("\n");
     assert.match(transcript, /Heard this\./);
     assert.equal(transcript.includes("NOT HEARD"), false);
+    ws.close();
+  } finally {
+    await close();
+  }
+});
+
+test("an empty model reply and a 404 are logged as broken turns", async () => {
+  const llm = new ScriptedLlm();
+  const { port, close, logs } = await listen(llm);
+  try {
+    const ws = await openSocket(port);
+    const inbox = new Inbox(ws);
+    wsSend(ws, setup("VX-empty"));
+    wsSend(ws, { type: "prompt", voicePrompt: "EMPTY please", lang: "en-US", last: true });
+    await inbox.until(() => inbox.messages.some((message) => message.type === "text" && message.last === true));
+    assert.ok(logs.some((line) => line.includes("ERROR empty reply")));
+
+    wsSend(ws, { type: "prompt", voicePrompt: "MISSING model", lang: "en-US", last: true });
+    await inbox.until(() => logs.some((line) => line.includes("returned 404")));
+    assert.ok(logs.some((line) => line.includes("broken on this key")));
+
+    const health = await fetch(`http://127.0.0.1:${port}/health`);
+    const body = (await health.json()) as { failedTurns: number; emptyTurns: number };
+    assert.equal(body.emptyTurns, 1);
+    assert.equal(body.failedTurns, 1);
     ws.close();
   } finally {
     await close();

@@ -170,7 +170,7 @@ Spend real calls on the final check and on the judges.
 curl -s https://yai.example.com/health
 ```
 
-You want `{"ok":true,"service":"yai","model":"google/gemma-3-4b-it"}`. Then
+You want `"ok": true` and `"model": "nvidia/nemotron-3.5-bolt-e4b"`. `failedTurns` and `emptyTurns` should stay at 0. Then
 place one short call. In the logs you should see `incoming call`, `setup`,
 a `language` line, and a `turn` line with `firstSpoken` and `avgFirstSpoken`.
 

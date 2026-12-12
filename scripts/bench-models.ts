@@ -1,14 +1,21 @@
 import { loadEnvFile } from "../src/env.js";
-import { NvidiaLlm } from "../src/llm.js";
+import { NvidiaLlm, type ChatMessage } from "../src/llm.js";
 import { DEFAULT_MODEL, FALLBACK_MODELS } from "../src/models.js";
+import { systemPrompt } from "../src/persona.js";
 
 loadEnvFile();
 
 /**
- * Time-to-first-token for the default model and the small fallbacks.
- * Usage:
+ * Time-to-first-token for the default model and the fallbacks.
+ * An empty reply is a failure. Total time is never reported as ttft.
+ *
  *   npm run bench
- *   NVIDIA_BENCH_MODELS=google/gemma-3-4b-it npm run bench
+ *   NVIDIA_BENCH_MODELS=poolside/laguna-xs-2.1 npm run bench
+ *   NVIDIA_BENCH_PERSONA=1 npm run bench
+ *
+ * NVIDIA_BENCH_PERSONA=1 sends the real Yai system prompt plus a short
+ * history, and uses NVIDIA_MAX_TOKENS (default 100), so the timing matches
+ * a phone turn more closely than a one-line probe.
  */
 
 const key = process.env.NVIDIA_API_KEY ?? "";
@@ -25,10 +32,14 @@ const models = (process.env.NVIDIA_BENCH_MODELS
   .map((model) => model.trim())
   .filter((model, index, all) => model && all.indexOf(model) === index);
 
+const persona = process.env.NVIDIA_BENCH_PERSONA === "1";
+const maxTokens = persona ? Number(process.env.NVIDIA_MAX_TOKENS ?? 100) : 40;
 const prompts = [
-  { lang: "en", text: "Ask me, in one short spoken sentence, if I have eaten yet." },
-  { lang: "th", text: "ถามเป็นภาษาไทยหนึ่งประโยคสั้น ๆ ว่ากินข้าวยัง" },
+  { lang: "en" as const, text: "Ask me, in one short spoken sentence, if I have eaten yet." },
+  { lang: "th" as const, text: "ถามเป็นภาษาไทยหนึ่งประโยคสั้น ๆ ว่ากินข้าวยัง" },
 ];
+
+console.log(persona ? `Persona bench, max_tokens=${maxTokens}` : `Short probe, max_tokens=${maxTokens}`);
 
 type Sample = { model: string; lang: string; ttftMs: number | null; totalMs: number | null; error?: string };
 
@@ -39,8 +50,8 @@ for (const model of models) {
     apiKey: key,
     model,
     baseUrl,
-    temperature: 0.7,
-    maxTokens: 40,
+    temperature: Number(process.env.NVIDIA_TEMPERATURE ?? 0.7),
+    maxTokens,
   });
   for (const prompt of prompts) {
     for (let run = 1; run <= 2; run += 1) {
@@ -49,19 +60,24 @@ for (const model of models) {
       let text = "";
       try {
         const signal = AbortSignal.timeout(25_000);
-        for await (const token of llm.stream([{ role: "user", content: prompt.text }], signal)) {
+        for await (const token of llm.stream(benchMessages(prompt.lang, prompt.text, persona), signal)) {
           if (ttftMs === null) ttftMs = performance.now() - started;
           text += token;
+        }
+        if (!text.trim() || ttftMs === null) {
+          samples.push({ model, lang: prompt.lang, ttftMs: null, totalMs: null, error: "empty reply" });
+          console.log(`${model}  ${prompt.lang}  run ${run}  ERROR empty reply (no speakable text)`);
+          continue;
         }
         const totalMs = performance.now() - started;
         samples.push({ model, lang: prompt.lang, ttftMs, totalMs });
         console.log(
-          `${model}  ${prompt.lang}  run ${run}  ttft ${Math.round(ttftMs ?? totalMs)}ms  total ${Math.round(totalMs)}ms  ${JSON.stringify(text.slice(0, 80))}`,
+          `${model}  ${prompt.lang}  run ${run}  ttft ${Math.round(ttftMs)}ms  total ${Math.round(totalMs)}ms  ${JSON.stringify(text.slice(0, 80))}`,
         );
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         samples.push({ model, lang: prompt.lang, ttftMs: null, totalMs: null, error: message });
-        console.log(`${model}  ${prompt.lang}  run ${run}  ERROR ${message.slice(0, 180)}`);
+        console.log(`${model}  ${prompt.lang}  run ${run}  ERROR ${message.slice(0, 220)}`);
       }
     }
   }
@@ -82,3 +98,21 @@ for (const model of models) {
 
 const anyOk = samples.some((sample) => sample.ttftMs !== null);
 process.exit(anyOk ? 0 : 1);
+
+function benchMessages(lang: "en" | "th", text: string, withPersona: boolean): ChatMessage[] {
+  if (!withPersona) return [{ role: "user", content: text }];
+  if (lang === "th") {
+    return [
+      { role: "system", content: systemPrompt("th") },
+      { role: "user", content: "ยาย หนูชื่อมีนา" },
+      { role: "assistant", content: "มีนาลูกเอ๋ย กินข้าวยังจ้ะ" },
+      { role: "user", content: text },
+    ];
+  }
+  return [
+    { role: "system", content: systemPrompt("en") },
+    { role: "user", content: "My name is Meena." },
+    { role: "assistant", content: "Meena, look-oei, have you eaten yet?" },
+    { role: "user", content: text },
+  ];
+}

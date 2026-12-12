@@ -43,7 +43,7 @@ test("NVIDIA streaming yields speakable tokens and skips reasoning", async () =>
   ];
   const llm = new NvidiaLlm({
     apiKey: "test",
-    model: "google/gemma-3-4b-it",
+    model: "nvidia/nemotron-3.5-bolt-e4b",
     baseUrl: "https://integrate.api.nvidia.com/v1",
     temperature: 0.7,
     maxTokens: 40,
@@ -58,6 +58,39 @@ test("NVIDIA streaming yields speakable tokens and skips reasoning", async () =>
   for await (const token of llm.stream(messages, new AbortController().signal)) tokens.push(token);
   assert.deepEqual(tokens, ["Hello", " look-oei"]);
 });
+
+test("a stream of only reasoning_content is an error", async () => {
+  const llm = new NvidiaLlm({
+    apiKey: "test",
+    model: "thinkingmachines/inkling-2-mini",
+    baseUrl: "https://integrate.api.nvidia.com/v1",
+    temperature: 0.7,
+    maxTokens: 40,
+    fetchImpl: async () =>
+      new Response(
+        streamOf(
+          [
+            chunk({ reasoning_content: "planning a reply" }),
+            chunk({ reasoning_content: " still planning" }),
+            "data: [DONE]\n\n",
+          ].join(""),
+        ),
+        { status: 200, headers: { "Content-Type": "text/event-stream" } },
+      ),
+  });
+  await assert.rejects(
+    () => collect(llm),
+    /reasoning only, no reply text/,
+  );
+});
+
+async function collect(llm: NvidiaLlm): Promise<string[]> {
+  const tokens: string[] = [];
+  for await (const token of llm.stream([{ role: "user", content: "hi" }], new AbortController().signal)) {
+    tokens.push(token);
+  }
+  return tokens;
+}
 
 function chunk(delta: Record<string, string>): string {
   return `data: ${JSON.stringify({ choices: [{ delta }] })}\n\n`;

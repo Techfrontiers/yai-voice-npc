@@ -1,7 +1,7 @@
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import { WebSocketServer, type WebSocket } from "ws";
 import { isVoiceConfigured, type Config } from "./config.js";
-import { LatencyTracker } from "./latency.js";
+import { LatencyTracker, roundMs } from "./latency.js";
 import type { LlmClient } from "./llm.js";
 import { normalizeCaller, RateLimiter, maskCaller } from "./rateLimit.js";
 import { attachRelay, type LiveCall } from "./relay.js";
@@ -139,7 +139,16 @@ export function createServer(options: ServerOptions): YaiServer {
   async function handleHttp(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const path = pathname(req.url);
     if (req.method === "GET" && path === "/health") {
-      sendJson(res, 200, { ok: true, service: "yai", model: config.nvidiaModel });
+      const stats = tracker.summary();
+      sendJson(res, 200, {
+        ok: true,
+        service: "yai",
+        model: config.nvidiaModel,
+        turns: stats.n,
+        failedTurns: stats.failures,
+        emptyTurns: stats.empties,
+        avgFirstSpokenMs: stats.n > 0 ? roundMs(stats.avgFirstSpokenMs) : null,
+      });
       return;
     }
     if (req.method === "GET" && path === "/") {

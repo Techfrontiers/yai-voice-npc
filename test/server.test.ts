@@ -3,6 +3,7 @@ import { type AddressInfo } from "node:net";
 import test from "node:test";
 import WebSocket from "ws";
 import { loadConfig, type Config } from "../src/config.js";
+import { DEFAULT_MODEL } from "../src/models.js";
 import type { LlmClient } from "../src/llm.js";
 import { createServer, wsUrlForSignature, type YaiServer } from "../src/server.js";
 import { computeTwilioSignature } from "../src/signature.js";
@@ -80,9 +81,16 @@ test("health and the voice string", async () => {
     const port = portOf(app);
     const health = await fetch(`http://127.0.0.1:${port}/health`);
     assert.equal(health.status, 200);
-    const body = (await health.json()) as { ok: boolean; model: string };
+    const body = (await health.json()) as {
+      ok: boolean;
+      model: string;
+      failedTurns: number;
+      emptyTurns: number;
+    };
     assert.equal(body.ok, true);
-    assert.equal(body.model, "google/gemma-3-4b-it");
+    assert.equal(body.model, DEFAULT_MODEL);
+    assert.equal(body.failedTurns, 0);
+    assert.equal(body.emptyTurns, 0);
   } finally {
     await app.close();
   }

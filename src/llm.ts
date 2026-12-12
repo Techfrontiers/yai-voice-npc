@@ -1,4 +1,4 @@
-import { contentFromChunk, iterateSseData, SpokenFilter, streamError, stripMarkup } from "./sse.js";
+import { contentFromChunk, hasReasoning, iterateSseData, SpokenFilter, streamError, stripMarkup } from "./sse.js";
 
 export type ChatMessage = {
   role: "system" | "user" | "assistant";
@@ -54,6 +54,8 @@ export class NvidiaLlm implements LlmClient {
     }
 
     const filter = new SpokenFilter();
+    let sawReasoning = false;
+    let yielded = false;
     for await (const data of iterateSseData(response.body)) {
       if (signal.aborted) return;
       if (data.trim() === "[DONE]") break;
@@ -65,14 +67,26 @@ export class NvidiaLlm implements LlmClient {
       }
       const failure = streamError(parsed);
       if (failure) throw new Error(`NVIDIA stream: ${failure}`);
+      if (hasReasoning(parsed)) sawReasoning = true;
       const token = contentFromChunk(parsed);
       if (!token) continue;
       const spoken = stripMarkup(filter.push(token));
-      if (spoken) yield spoken;
+      if (spoken) {
+        yielded = true;
+        yield spoken;
+      }
     }
     if (signal.aborted) return;
     const tail = stripMarkup(filter.flush());
-    if (tail) yield tail;
+    if (tail) {
+      yielded = true;
+      yield tail;
+    }
+    if (!yielded && sawReasoning) {
+      throw new Error(
+        `NVIDIA stream: reasoning only, no reply text from ${this.options.model}`,
+      );
+    }
   }
 }
 
