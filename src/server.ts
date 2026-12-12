@@ -1,9 +1,12 @@
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import { WebSocketServer, type WebSocket } from "ws";
-import { isVoiceConfigured, type Config } from "./config.js";
+import { isCallPageEnabled, isVoiceConfigured, type Config } from "./config.js";
+import { callPageHtml } from "./callPage.js";
+import { mintVoiceToken } from "./accessToken.js";
+import { PasscodeGuard, passwordsMatch } from "./passcode.js";
 import { LatencyTracker, roundMs } from "./latency.js";
 import type { LlmClient } from "./llm.js";
-import { normalizeCaller, RateLimiter, maskCaller } from "./rateLimit.js";
+import { callerKey, isClientCaller, RateLimiter, maskCaller } from "./rateLimit.js";
 import { attachRelay, type LiveCall } from "./relay.js";
 import { parseForm, validateTwilioSignature } from "./signature.js";
 import { busyTwiml, conversationRelayTwiml, sayAndHangup } from "./twiml.js";
@@ -47,6 +50,7 @@ export function createServer(options: ServerOptions): YaiServer {
   const calls = new Map<string, LiveCall>();
   const slots = new Map<string, Slot>();
   const sockets = new Set<WebSocket>();
+  const passcodes = new PasscodeGuard();
 
   const forgetSlot = (callSid: string, slot: Slot): void => {
     limiter.release(slot.caller);
@@ -114,7 +118,7 @@ export function createServer(options: ServerOptions): YaiServer {
       existing.sockets += 1;
       return true;
     }
-    const caller = normalizeCaller(from);
+    const caller = callerKey(from);
     if (reserved) {
       log(`[yai] reserved call ${callSid} arrived after its hold expired; counting it again`);
     }
@@ -155,6 +159,22 @@ export function createServer(options: ServerOptions): YaiServer {
       sendText(res, 200, "Yai is here. Point a Twilio number at POST /voice.\n");
       return;
     }
+    if (req.method === "GET" && path === "/call") {
+      if (!isCallPageEnabled(config)) {
+        sendText(res, 404, "not found\n");
+        return;
+      }
+      res.writeHead(200, {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-store",
+      });
+      res.end(callPageHtml());
+      return;
+    }
+    if (req.method === "POST" && path === "/call/token") {
+      await handleCallToken(req, res);
+      return;
+    }
     if (req.method === "POST" && path === "/voice") {
       await handleVoice(req, res);
       return;
@@ -180,12 +200,13 @@ export function createServer(options: ServerOptions): YaiServer {
       sendXml(res, sayAndHangup("Yai has no voice yet. The voice id still needs to be chosen."));
       return;
     }
+    const owner = isClientCaller(params.From);
     if (params.CallSid && slots.has(params.CallSid)) {
       log(`[yai] repeat webhook for call=${params.CallSid}`);
-      sendXml(res, conversationRelayTwiml(config));
+      sendXml(res, conversationRelayTwiml(config, { owner }));
       return;
     }
-    const caller = normalizeCaller(params.From);
+    const caller = callerKey(params.From);
     const decision = limiter.tryAcquire(caller);
     if (!decision.ok) {
       log(`[yai] refused call from=${maskCaller(params.From)} reason=${decision.reason}`);
@@ -194,8 +215,38 @@ export function createServer(options: ServerOptions): YaiServer {
     }
     const callSid = params.CallSid || `webhook-${caller}-${Date.now()}`;
     holdSlot(callSid, caller);
-    log(`[yai] incoming call from=${maskCaller(params.From)} call=${callSid}`);
-    sendXml(res, conversationRelayTwiml(config));
+    log(`[yai] incoming call from=${maskCaller(params.From)} call=${callSid}${owner ? " client" : ""}`);
+    sendXml(res, conversationRelayTwiml(config, { owner }));
+  }
+
+  async function handleCallToken(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (!isCallPageEnabled(config)) {
+      sendText(res, 404, "not found\n");
+      return;
+    }
+    const ip = clientIp(req);
+    if (passcodes.tooMany(ip)) {
+      log(`[yai] call token locked ip=${maskIp(ip)}`);
+      sendJson(res, 429, { error: "too-many-attempts" });
+      return;
+    }
+    let passcode = "";
+    try {
+      const body = JSON.parse(await readBody(req)) as { passcode?: unknown };
+      passcode = typeof body.passcode === "string" ? body.passcode : "";
+    } catch {
+      sendJson(res, 400, { error: "bad-request" });
+      return;
+    }
+    if (!passwordsMatch(passcode, config.callPagePasscode)) {
+      passcodes.recordFailure(ip);
+      log(`[yai] call token refused ip=${maskIp(ip)}`);
+      sendJson(res, 401, { error: "wrong-passcode" });
+      return;
+    }
+    const token = mintVoiceToken(config);
+    log(`[yai] call token issued ip=${maskIp(ip)} ttl=${config.callTokenTtlSeconds}s`);
+    sendJson(res, 200, { token, identity: "owner" });
   }
 
   return {
@@ -238,6 +289,19 @@ function firstHeader(req: IncomingMessage, name: string): string | undefined {
   const value = req.headers[name];
   if (Array.isArray(value)) return value[0];
   return value;
+}
+
+function clientIp(req: IncomingMessage): string {
+  const real = firstHeader(req, "x-real-ip");
+  if (real) return real.trim();
+  const forwarded = firstHeader(req, "x-forwarded-for");
+  if (forwarded) return forwarded.split(",")[0]?.trim() || "unknown";
+  return req.socket.remoteAddress ?? "unknown";
+}
+
+function maskIp(ip: string): string {
+  if (ip.includes(".")) return `***${ip.slice(ip.lastIndexOf("."))}`;
+  return "ip";
 }
 
 function sendText(res: ServerResponse, status: number, body: string): void {

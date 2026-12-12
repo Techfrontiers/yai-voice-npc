@@ -1,0 +1,185 @@
+import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
+import { type AddressInfo } from "node:net";
+import test from "node:test";
+import { loadConfig, type Config } from "../src/config.js";
+import type { LlmClient } from "../src/llm.js";
+import { callerKey } from "../src/rateLimit.js";
+import { createServer, type YaiServer } from "../src/server.js";
+
+const SECRET = "api-key-secret-not-for-the-page";
+const PASS = "owner-passcode";
+
+test("caller keys keep a browser identity separate from a phone number", () => {
+  assert.equal(callerKey("client:owner"), "client:owner");
+  assert.equal(callerKey("client:Owner"), "client:Owner");
+  assert.equal(callerKey("+15551212"), "15551212");
+});
+
+test("/call is 404 until the passcode and Twilio app are configured", async () => {
+  const app = await start(loadConfig({ ELEVENLABS_VOICE_ID: "ABCDEFGHIJKLMNOPQRST" }));
+  try {
+    const port = portOf(app);
+    const page = await fetch(`http://127.0.0.1:${port}/call`);
+    assert.equal(page.status, 404);
+    const token = await fetch(`http://127.0.0.1:${port}/call/token`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ passcode: PASS }),
+    });
+    assert.equal(token.status, 404);
+    const text = await token.text();
+    assert.equal(text.includes(PASS), false);
+    assert.equal(text.includes(SECRET), false);
+  } finally {
+    await app.close();
+  }
+});
+
+test("a wrong passcode is refused and a right one returns a Voice token", async () => {
+  const app = await start(callConfig());
+  try {
+    const port = portOf(app);
+    const page = await fetch(`http://127.0.0.1:${port}/call`);
+    assert.equal(page.status, 200);
+    const html = await page.text();
+    assert.match(html, /โทรหายาย/);
+    assert.match(html, /วางสาย/);
+    assert.equal(html.includes(SECRET), false);
+    assert.equal(html.includes(PASS), false);
+
+    const wrong = await postToken(port, "nope");
+    assert.equal(wrong.status, 401);
+    const wrongBody = await wrong.text();
+    assert.match(wrongBody, /wrong-passcode/);
+    assert.equal(wrongBody.includes(PASS), false);
+    assert.equal(wrongBody.includes(SECRET), false);
+
+    const ok = await postToken(port, PASS);
+    assert.equal(ok.status, 200);
+    const body = (await ok.json()) as { token: string; identity: string };
+    assert.equal(body.identity, "owner");
+    const payload = decodePayload(body.token);
+    assert.equal(payload.iss, "SKxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx");
+    assert.equal(payload.sub, "ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx");
+    assert.equal(payload.grants.identity, "owner");
+    assert.equal(payload.grants.voice.outgoing.application_sid, "APxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx");
+    assert.ok(payload.exp - payload.nbf <= 600);
+    assert.equal(verify(body.token, SECRET), true);
+    assert.equal(verify(body.token, "other-secret"), false);
+  } finally {
+    await app.close();
+  }
+});
+
+test("too many wrong passcodes lock the token endpoint", async () => {
+  const app = await start(callConfig());
+  try {
+    const port = portOf(app);
+    for (let i = 0; i < 5; i += 1) {
+      const response = await postToken(port, "wrong");
+      assert.equal(response.status, 401);
+    }
+    const locked = await postToken(port, PASS);
+    assert.equal(locked.status, 429);
+  } finally {
+    await app.close();
+  }
+});
+
+test("a browser call uses the same relay, Thai first, and its own rate bucket", async () => {
+  const app = await start(callConfig({ MAX_CONCURRENT_PER_NUMBER: "1" }));
+  try {
+    const port = portOf(app);
+    const owner = await postVoice(port, "CA-owner", "client:owner");
+    assert.equal(owner.status, 200);
+    assert.match(owner.body, /<ConversationRelay/);
+    assert.match(owner.body, /transcriptionLanguage="th-TH"/);
+    assert.match(owner.body, /ttsLanguage="th-TH"/);
+
+    const second = await postVoice(port, "CA-owner-2", "client:owner");
+    assert.match(second.body, /<Hangup\/>/);
+    assert.equal(second.body.includes("<ConversationRelay"), false);
+
+    const phone = await postVoice(port, "CA-phone", "+15550001111");
+    assert.match(phone.body, /<ConversationRelay/);
+    assert.match(phone.body, /transcriptionLanguage="multi"/);
+  } finally {
+    await app.close();
+  }
+});
+
+function callConfig(extra: NodeJS.ProcessEnv = {}): Config {
+  return loadConfig({
+    ELEVENLABS_VOICE_ID: "ABCDEFGHIJKLMNOPQRST",
+    CALL_PAGE_PASSCODE: PASS,
+    TWILIO_ACCOUNT_SID: "ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    TWILIO_API_KEY_SID: "SKxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    TWILIO_API_KEY_SECRET: SECRET,
+    TWILIO_TWIML_APP_SID: "APxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    CALL_TOKEN_TTL_SECONDS: "600",
+    ...extra,
+  });
+}
+
+async function start(config: Config): Promise<YaiServer> {
+  const llm: LlmClient = {
+    async *stream() {
+      yield "hello";
+    },
+  };
+  const app = createServer({ config, llm, log: () => undefined });
+  await new Promise<void>((resolve) => {
+    app.server.listen(0, "127.0.0.1", () => resolve());
+  });
+  return app;
+}
+
+function portOf(app: YaiServer): number {
+  return (app.server.address() as AddressInfo).port;
+}
+
+function postToken(port: number, passcode: string): Promise<Response> {
+  return fetch(`http://127.0.0.1:${port}/call/token`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ passcode }),
+  });
+}
+
+function postVoice(port: number, callSid: string, from: string): Promise<{ status: number; body: string }> {
+  const body = new URLSearchParams({
+    From: from,
+    To: "+15559990000",
+    CallSid: callSid,
+    CallStatus: "ringing",
+  }).toString();
+  return fetch(`http://127.0.0.1:${port}/voice`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body,
+  }).then(async (response) => ({ status: response.status, body: await response.text() }));
+}
+
+function decodePayload(token: string): {
+  iss: string;
+  sub: string;
+  nbf: number;
+  exp: number;
+  grants: { identity: string; voice: { outgoing: { application_sid: string } } };
+} {
+  const payload = token.split(".")[1] ?? "";
+  return JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as {
+    iss: string;
+    sub: string;
+    nbf: number;
+    exp: number;
+    grants: { identity: string; voice: { outgoing: { application_sid: string } } };
+  };
+}
+
+function verify(token: string, secret: string): boolean {
+  const [header, payload, signature] = token.split(".");
+  const expected = createHmac("sha256", secret).update(`${header}.${payload}`).digest("base64url");
+  return expected === signature;
+}

@@ -41,7 +41,8 @@ NODE_ENV=production
 ```
 
 Also set `NVIDIA_API_KEY`, `TWILIO_AUTH_TOKEN`, and `ELEVENLABS_VOICE_ID`.
-`TWILIO_ACCOUNT_SID` is optional. The server accepts it and does not use it.
+`TWILIO_ACCOUNT_SID` is optional for the phone webhook. The browser call
+page below needs it.
 `HOST=127.0.0.1` keeps the process off the public interface. nginx is the
 only client. Leave `HOST` at `0.0.0.0` only for Docker.
 
@@ -104,6 +105,43 @@ Logs:
 journalctl -u yai-voice-npc -f
 ```
 
+### Call from a browser in Thailand
+
+A Thai mobile calling the US Twilio number pays international rates. The
+owner page at `https://yai.sydear.space/call` places the same Conversation
+Relay call from Chrome. Twilio bills about $0.004 per minute for the Voice
+SDK leg, plus the usual Conversation Relay rate, on the account balance.
+nginx already proxies every path, including `/call`, to `127.0.0.1:28100`.
+No nginx change.
+
+1. Twilio Console → Account → API keys & tokens → Create API key. Choose
+   Standard. Copy the SID (`SK…`) and the secret. The secret is shown once.
+2. Twilio Console → Voice → Manage → TwiML apps → Create new TwiML App.
+   Voice Configuration → Request URL:
+   `https://yai.sydear.space/voice`, method POST. Save, and copy the App SID
+   (`AP…`).
+3. Add these to `/opt/yai-voice-npc/.env`. Pick a passcode only the owner
+   knows. `TWILIO_ACCOUNT_SID` is the `AC…` value on the Console dashboard.
+
+```bash
+CALL_PAGE_PASSCODE=choose-a-long-passcode
+TWILIO_ACCOUNT_SID=ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+TWILIO_API_KEY_SID=SKxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+TWILIO_API_KEY_SECRET=the-secret-from-step-1
+TWILIO_TWIML_APP_SID=APxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+```
+
+4. Restart and open the page on Android Chrome.
+
+```bash
+sudo systemctl restart yai-voice-npc
+```
+
+Then go to `https://yai.sydear.space/call`, type the passcode, and tap โทร.
+If any of those five variables is empty, `/call` stays 404 and the phone
+number is unchanged. The page never receives the API secret. A wrong
+passcode is refused, and five failures in ten minutes lock that IP.
+
 ## 1. What has to be in `.env`
 
 Copy the example and fill it in on the server. Do not commit `.env`.
@@ -123,7 +161,8 @@ Required:
   Twilio signs)
 
 `HOST` is `127.0.0.1` on NexNodo and `0.0.0.0` for Docker. `TWILIO_ACCOUNT_SID`
-is optional. The server accepts it and does not use it.
+is optional for the phone webhook. The browser call page needs it, along
+with the API key and TwiML App SID in the section above.
 
 `NODE_ENV=production` refuses to boot if any of the required values are missing or if
 signature checks are turned off. That is deliberate.

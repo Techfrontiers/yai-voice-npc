@@ -60,7 +60,22 @@ export function normalizeCaller(value: string | undefined): string {
   return digits || "anonymous";
 }
 
+/** Phone numbers stay digit keys. Browser calls keep a client: identity. */
+export function callerKey(value: string | undefined): string {
+  const raw = (value ?? "").trim();
+  if (raw.toLowerCase().startsWith("client:")) {
+    const id = raw.slice(raw.indexOf(":") + 1).replace(/[^A-Za-z0-9_-]/g, "");
+    return `client:${id || "owner"}`;
+  }
+  return normalizeCaller(raw);
+}
+
+export function isClientCaller(value: string | undefined): boolean {
+  return (value ?? "").trim().toLowerCase().startsWith("client:");
+}
+
 export function maskCaller(value: string | undefined): string {
+  if (isClientCaller(value)) return "client:***";
   const digits = (value ?? "").replace(/\D/g, "");
   if (digits.length < 4) return "anonymous";
   return `***${digits.slice(-4)}`;

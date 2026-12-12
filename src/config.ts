@@ -26,6 +26,11 @@ export type Config = {
   sttModelTh: string;
   sttModelEn: string;
   sttModelMulti: string;
+  callPagePasscode: string;
+  twilioApiKeySid: string;
+  twilioApiKeySecret: string;
+  twilioTwimlAppSid: string;
+  callTokenTtlSeconds: number;
 };
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -54,7 +59,23 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     sttModelTh: strFrom(env, "STT_MODEL_TH", "nova-2-general"),
     sttModelEn: strFrom(env, "STT_MODEL_EN", "nova-3-general"),
     sttModelMulti: strFrom(env, "STT_MODEL_MULTI", "nova-3-general"),
+    callPagePasscode: strFrom(env, "CALL_PAGE_PASSCODE"),
+    twilioApiKeySid: strFrom(env, "TWILIO_API_KEY_SID"),
+    twilioApiKeySecret: strFrom(env, "TWILIO_API_KEY_SECRET"),
+    twilioTwimlAppSid: strFrom(env, "TWILIO_TWIML_APP_SID"),
+    callTokenTtlSeconds: numFrom(env, "CALL_TOKEN_TTL_SECONDS", 600),
   };
+}
+
+/** Browser calling needs every one of these. Missing any of them hides /call. */
+export function isCallPageEnabled(config: Config): boolean {
+  return Boolean(
+    config.callPagePasscode &&
+      config.twilioAccountSid &&
+      config.twilioApiKeySid &&
+      config.twilioApiKeySecret &&
+      config.twilioTwimlAppSid,
+  );
 }
 
 function strFrom(env: NodeJS.ProcessEnv, name: string, fallback = ""): string {
