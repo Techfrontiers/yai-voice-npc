@@ -1,0 +1,154 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import WebSocket from "ws";
+
+/**
+ * Text stand-in for a Twilio Conversation Relay call.
+ * Talks to a local Yai server in Thai and then English.
+ * Skips cleanly when NVIDIA_API_KEY is missing.
+ *
+ *   npm run dev
+ *   npm run simulate
+ *
+ * If nothing is listening, this script starts a local server for the chat
+ * and stops it afterwards. Signature checks are turned off only on that
+ * child process.
+ */
+
+const key = process.env.NVIDIA_API_KEY ?? "";
+if (!key) {
+  console.log("NVIDIA_API_KEY is not set. Skipping the live Thai and English conversation.");
+  process.exit(0);
+}
+
+const port = Number(process.env.PORT ?? 8080);
+const root = fileURLToPath(new URL("..", import.meta.url));
+
+const turns = [
+  { lang: "th-TH", text: "สวัสดียาย หนูชื่อมีนา วันนี้หนูกินข้าวแล้ว" },
+  { lang: "en-US", text: "What name did I just tell you?" },
+];
+
+let child: ChildProcess | undefined;
+let exitCode = 0;
+
+try {
+  const startedHere = !(await healthy(port));
+  if (startedHere) {
+    child = spawn(process.execPath, ["--import", "tsx", "src/index.ts"], {
+      cwd: root,
+      env: { ...process.env, PORT: String(port), SKIP_SIGNATURE_VALIDATION: "true" },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    pipe(child, "yai");
+    const up = await waitForHealth(port, 20_000);
+    if (!up) {
+      console.error("Yai did not start. Is the port busy, or is tsx installed (npm install)?");
+      exitCode = 1;
+    } else {
+      console.log(`Started a local Yai on :${port} for this conversation.`);
+    }
+  } else {
+    console.log(`Using the Yai already listening on :${port}.`);
+  }
+
+  if (exitCode === 0) {
+    const ws = await open(`ws://127.0.0.1:${port}/ws`);
+    ws.send(
+      JSON.stringify({
+        type: "setup",
+        sessionId: "VX-SIM",
+        callSid: "CA-SIM",
+        from: "+15555550100",
+        to: "+15555550199",
+        direction: "inbound",
+        customParameters: {},
+      }),
+    );
+
+    for (const turn of turns) {
+      console.log(`\nYou (${turn.lang}): ${turn.text}`);
+      const reply = await say(ws, turn.text, turn.lang);
+      console.log(`Yai: ${reply}`);
+      if (!reply.trim()) {
+        console.error("Yai returned an empty reply.");
+        exitCode = 1;
+        break;
+      }
+    }
+    ws.close();
+    if (exitCode === 0) console.log("\nConversation finished.");
+  }
+} catch (err) {
+  const message = err instanceof Error ? err.message : String(err);
+  console.error(message);
+  if (message.includes("401") || message.includes("403") || message.includes("Unexpected server response")) {
+    console.error(
+      "The local server rejected the socket. For a text simulation set SKIP_SIGNATURE_VALIDATION=true, or unset TWILIO_AUTH_TOKEN.",
+    );
+  }
+  exitCode = 1;
+} finally {
+  if (child && !child.killed) child.kill("SIGTERM");
+}
+
+process.exit(exitCode);
+
+function pipe(proc: ChildProcess, name: string): void {
+  proc.stdout?.on("data", (chunk: Buffer) => process.stdout.write(`[${name}] ${chunk.toString()}`));
+  proc.stderr?.on("data", (chunk: Buffer) => process.stderr.write(`[${name}] ${chunk.toString()}`));
+}
+
+async function healthy(target: number): Promise<boolean> {
+  try {
+    const response = await fetch(`http://127.0.0.1:${target}/health`);
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function waitForHealth(target: number, timeoutMs: number): Promise<boolean> {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    if (await healthy(target)) return true;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  return false;
+}
+
+function open(url: string): Promise<WebSocket> {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(url);
+    ws.once("open", () => resolve(ws));
+    ws.once("unexpected-response", (_req, response) => {
+      reject(new Error(`Unexpected server response ${response.statusCode}`));
+    });
+    ws.once("error", reject);
+  });
+}
+
+function say(ws: WebSocket, text: string, lang: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const chunks: string[] = [];
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(new Error("Timed out waiting for Yai. The NVIDIA call may be slow or the key may be rejected."));
+    }, 60_000);
+    const onMessage = (data: WebSocket.RawData) => {
+      const message = JSON.parse(data.toString()) as { type?: string; token?: string; last?: boolean };
+      if (message.type !== "text") return;
+      chunks.push(message.token ?? "");
+      if (message.last) {
+        cleanup();
+        resolve(chunks.join("").trim());
+      }
+    };
+    const cleanup = () => {
+      clearTimeout(timer);
+      ws.off("message", onMessage);
+    };
+    ws.on("message", onMessage);
+    ws.send(JSON.stringify({ type: "prompt", voicePrompt: text, lang, last: true }));
+  });
+}

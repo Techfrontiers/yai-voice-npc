@@ -1,0 +1,112 @@
+import { DEFAULT_GREETING } from "./persona.js";
+import { DEFAULT_MODEL } from "./models.js";
+
+export const VOICE_PLACEHOLDER = "PLACEHOLDER_OLDER_FEMALE_VOICE_ID";
+
+export type Config = {
+  port: number;
+  nvidiaApiKey: string;
+  nvidiaModel: string;
+  nvidiaBaseUrl: string;
+  temperature: number;
+  maxTokens: number;
+  twilioAuthToken: string;
+  skipSignatureValidation: boolean;
+  publicHttpUrl: string;
+  publicWsUrl: string;
+  elevenLabsVoiceId: string;
+  elevenLabsVoiceSettings: string;
+  welcomeGreeting: string;
+  maxCallsPerNumberPerHour: number;
+  maxConcurrentCalls: number;
+  maxConcurrentPerNumber: number;
+  maxCallMinutes: number;
+  sttModelTh: string;
+  sttModelEn: string;
+  sttModelMulti: string;
+};
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const twilioAuthToken = strFrom(env, "TWILIO_AUTH_TOKEN");
+  const skipFlag = strFrom(env, "SKIP_SIGNATURE_VALIDATION") === "true";
+  return {
+    port: numFrom(env, "PORT", 8080),
+    nvidiaApiKey: strFrom(env, "NVIDIA_API_KEY"),
+    nvidiaModel: strFrom(env, "NVIDIA_MODEL", DEFAULT_MODEL),
+    nvidiaBaseUrl: strFrom(env, "NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1").replace(/\/$/, ""),
+    temperature: numFrom(env, "NVIDIA_TEMPERATURE", 0.7),
+    maxTokens: numFrom(env, "NVIDIA_MAX_TOKENS", 100),
+    twilioAuthToken,
+    skipSignatureValidation: skipFlag || twilioAuthToken === "",
+    publicHttpUrl: strFrom(env, "PUBLIC_HTTP_URL").replace(/\/$/, ""),
+    publicWsUrl: strFrom(env, "PUBLIC_WS_URL"),
+    elevenLabsVoiceId: strFrom(env, "ELEVENLABS_VOICE_ID", VOICE_PLACEHOLDER),
+    elevenLabsVoiceSettings: strFrom(env, "ELEVENLABS_VOICE_SETTINGS"),
+    welcomeGreeting: strFrom(env, "WELCOME_GREETING", DEFAULT_GREETING),
+    maxCallsPerNumberPerHour: numFrom(env, "MAX_CALLS_PER_NUMBER_PER_HOUR", 8),
+    maxConcurrentCalls: numFrom(env, "MAX_CONCURRENT_CALLS", 4),
+    maxConcurrentPerNumber: numFrom(env, "MAX_CONCURRENT_PER_NUMBER", 1),
+    maxCallMinutes: numFrom(env, "MAX_CALL_MINUTES", 10),
+    sttModelTh: strFrom(env, "STT_MODEL_TH", "nova-2-general"),
+    sttModelEn: strFrom(env, "STT_MODEL_EN", "nova-3-general"),
+    sttModelMulti: strFrom(env, "STT_MODEL_MULTI", "nova-3-general"),
+  };
+}
+
+function strFrom(env: NodeJS.ProcessEnv, name: string, fallback = ""): string {
+  const value = env[name];
+  return value === undefined || value === "" ? fallback : value;
+}
+
+function numFrom(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
+  const raw = env[name];
+  if (!raw) return fallback;
+  const value = Number(raw);
+  return Number.isFinite(value) ? value : fallback;
+}
+
+export function isVoiceConfigured(voiceId: string): boolean {
+  const trimmed = voiceId.trim();
+  if (!trimmed || trimmed === VOICE_PLACEHOLDER) return false;
+  return /^[A-Za-z0-9]{20}(?:-|$)/.test(trimmed);
+}
+
+export function productionProblems(config: Config): string[] {
+  const problems: string[] = [];
+  if (!config.nvidiaApiKey) problems.push("NVIDIA_API_KEY is empty");
+  if (!config.twilioAuthToken) problems.push("TWILIO_AUTH_TOKEN is empty");
+  if (!isVoiceConfigured(config.elevenLabsVoiceId)) {
+    problems.push(
+      "ELEVENLABS_VOICE_ID is still the placeholder. Pick an older female voice. See .env.example.",
+    );
+  }
+  if (!config.publicHttpUrl) problems.push("PUBLIC_HTTP_URL is empty");
+  if (!config.publicWsUrl) problems.push("PUBLIC_WS_URL is empty");
+  if (config.skipSignatureValidation) {
+    problems.push("Signature checks are off. Unset SKIP_SIGNATURE_VALIDATION and set TWILIO_AUTH_TOKEN.");
+  }
+  return problems;
+}
+
+export function devWarnings(config: Config): string[] {
+  const warnings: string[] = [];
+  if (!config.nvidiaApiKey) {
+    warnings.push("NVIDIA_API_KEY is empty. Text simulation will fail until you set it.");
+  }
+  if (!isVoiceConfigured(config.elevenLabsVoiceId)) {
+    warnings.push(
+      "ELEVENLABS_VOICE_ID is still the placeholder. Phone calls will not connect until you pick an older female ElevenLabs voice. See .env.example.",
+    );
+  }
+  if (!config.twilioAuthToken) {
+    warnings.push(
+      "TWILIO_AUTH_TOKEN is empty, so webhook and WebSocket signatures are NOT checked. Set it before exposing this server.",
+    );
+  } else if (config.skipSignatureValidation) {
+    warnings.push("SKIP_SIGNATURE_VALIDATION is true. Do not run this on the public server.");
+  }
+  if (!config.publicWsUrl) {
+    warnings.push("PUBLIC_WS_URL is empty. Twilio needs the exact wss:// URL that will be signed.");
+  }
+  return warnings;
+}

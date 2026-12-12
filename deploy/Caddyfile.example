@@ -1,0 +1,7 @@
+# Caddy terminates TLS and proxies WebSocket upgrades.
+# Point the Twilio voice webhook at https://yai.example.com/voice
+# and set PUBLIC_WS_URL=wss://yai.example.com/ws
+
+yai.example.com {
+	reverse_proxy 127.0.0.1:8080
+}
