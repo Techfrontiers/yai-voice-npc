@@ -139,8 +139,20 @@ sudo systemctl restart yai-voice-npc
 
 Then go to `https://yai.sydear.space/call`, type the passcode, and tap โทร.
 If any of those five variables is empty, `/call` stays 404 and the phone
-number is unchanged. The page never receives the API secret. A wrong
-passcode is refused, and five failures in ten minutes lock that IP.
+number is unchanged. The page loads the Voice SDK from `/call/voice.js`
+on this server. Twilio no longer hosts SDK 2 on a CDN. A wrong passcode
+is refused, and five failures in ten minutes lock the caller.
+
+The lock ignores `X-Real-IP` unless `TRUST_PROXY=true`. Turn that on only
+after nginx overwrites the header with the real address:
+
+```nginx
+proxy_set_header X-Real-IP $remote_addr;
+proxy_set_header X-Forwarded-For $remote_addr;
+```
+
+Then add `TRUST_PROXY=true` to `.env` and restart. Left false, a fake
+header cannot open a new lockout bucket.
 
 ## 1. What has to be in `.env`
 

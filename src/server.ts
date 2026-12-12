@@ -1,4 +1,7 @@
+import { createReadStream } from "node:fs";
+import { access } from "node:fs/promises";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
+import { fileURLToPath } from "node:url";
 import { WebSocketServer, type WebSocket } from "ws";
 import { isCallPageEnabled, isVoiceConfigured, type Config } from "./config.js";
 import { callPageHtml } from "./callPage.js";
@@ -159,6 +162,14 @@ export function createServer(options: ServerOptions): YaiServer {
       sendText(res, 200, "Yai is here. Point a Twilio number at POST /voice.\n");
       return;
     }
+    if (req.method === "GET" && path === "/call/voice.js") {
+      if (!isCallPageEnabled(config)) {
+        sendText(res, 404, "not found\n");
+        return;
+      }
+      await sendVoiceSdk(res);
+      return;
+    }
     if (req.method === "GET" && path === "/call") {
       if (!isCallPageEnabled(config)) {
         sendText(res, 404, "not found\n");
@@ -224,7 +235,7 @@ export function createServer(options: ServerOptions): YaiServer {
       sendText(res, 404, "not found\n");
       return;
     }
-    const ip = clientIp(req);
+    const ip = clientIp(req, config.trustProxy);
     if (passcodes.tooMany(ip)) {
       log(`[yai] call token locked ip=${maskIp(ip)}`);
       sendJson(res, 429, { error: "too-many-attempts" });
@@ -291,11 +302,31 @@ function firstHeader(req: IncomingMessage, name: string): string | undefined {
   return value;
 }
 
-function clientIp(req: IncomingMessage): string {
-  const real = firstHeader(req, "x-real-ip");
-  if (real) return real.trim();
-  const forwarded = firstHeader(req, "x-forwarded-for");
-  if (forwarded) return forwarded.split(",")[0]?.trim() || "unknown";
+const voiceSdkPath = fileURLToPath(
+  new URL("../node_modules/@twilio/voice-sdk/dist/twilio.min.js", import.meta.url),
+);
+
+async function sendVoiceSdk(res: ServerResponse): Promise<void> {
+  try {
+    await access(voiceSdkPath);
+  } catch {
+    sendText(res, 404, "not found\n");
+    return;
+  }
+  res.writeHead(200, {
+    "Content-Type": "text/javascript; charset=utf-8",
+    "Cache-Control": "public, max-age=86400",
+  });
+  createReadStream(voiceSdkPath).pipe(res);
+}
+
+function clientIp(req: IncomingMessage, trustProxy: boolean): string {
+  if (trustProxy) {
+    const real = firstHeader(req, "x-real-ip");
+    if (real) return real.trim();
+    const forwarded = firstHeader(req, "x-forwarded-for");
+    if (forwarded) return forwarded.split(",")[0]?.trim() || "unknown";
+  }
   return req.socket.remoteAddress ?? "unknown";
 }
 
