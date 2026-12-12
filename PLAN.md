@@ -54,3 +54,12 @@ sydear directing. Meena keeps the plan, the repo, and the deadline.
 - [ ] Twilio phone number for the demo/judges
 - [ ] Server host for the Conversation Relay WebSocket endpoint
 - [ ] Demo video
+## Testing without burning credit (decided 2026-12-12)
+- Twilio charges Conversation Relay $0.07/min on every call through its platform,
+  internal SIP/client calls included. Outbound to a Thai mobile adds $0.10/min.
+- Day-to-day testing: simulate an inbound call straight into our server
+  (mock Conversation Relay websocket client) — zero Twilio cost.
+- Real Twilio calls only for final checks + judges. US inbound total ~$0.08/min.
+- The $25 promo credit does not expire once redeemed (verified in console
+  2026-12-12: $25.00 available, no expiry shown). Only the code itself had a
+  redeem-by date (25 Jan 2027 17:00 PT). No own-money top-up needed for judging.
