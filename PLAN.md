@@ -126,11 +126,27 @@ sydear directing. Meena keeps the plan, the repo, and the deadline.
   2026-12-12: $25.00 available, no expiry shown). Only the code itself had a
   redeem-by date (25 Jan 2027 17:00 PT). No own-money top-up needed for judging.
 
+## Machine prepared (2026-12-13, Meena)
+- Server: NexNodo box, code at /opt/yai-voice-npc (git clone of this repo),
+  placeholder Node server in server/ on 127.0.0.1:28100, systemd unit
+  yai-voice-npc (enabled, auto-restart). Node v24, Python 3.12 available.
+- Public: https://yai.sydear.space (DNS-only A record, Let's Encrypt cert,
+  nginx reverse proxy with websocket upgrade).
+  - GET /health -> {"ok":true,...} (verified live)
+  - POST /voice -> TwiML pointing ConversationRelay at wss://yai.sydear.space/ws
+  - WS /ws -> placeholder reply; Panda replaces with real persona+LLM logic.
+- Secrets: copy .env.example to .env on the box (NVIDIA_API_KEY,
+  TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN). Never commit .env.
+- Brain: NVIDIA free API, small fast model; benchmark first-call latency,
+  swap model if average reply > 2s. (Decided 2026-12-12.)
+- Language: Yai answers in the caller's language (Thai for sydear's testing,
+  English with Thai-grandma accent + occasional Thai words for judges).
+
 ## Open items
 
 - [ ] Final ElevenLabs voice id (older female, works in Thai and English)
 - [ ] Twilio US phone number for the demo and the judges
-- [ ] DNS, tunnel or Caddy, and `.env` on NexNodo (`DEPLOY.md`)
+- [ ] Switch the `yai-voice-npc` unit from the `server/` placeholder to this app (`DEPLOY.md`)
 - [ ] One real call, then leave the process up
 - [ ] Public YouTube demo, under 3 minutes, live call in the first 10–15 seconds
 - [ ] Paste the English description above into Devpost
