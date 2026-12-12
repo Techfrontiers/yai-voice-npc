@@ -14,6 +14,8 @@ export type ServerOptions = {
   tracker?: LatencyTracker;
   log?: (line: string) => void;
   limiter?: RateLimiter;
+  /** How long a dropped socket keeps its rate-limit slot and call memory. */
+  reconnectGraceMs?: number;
 };
 
 export type YaiServer = {
@@ -34,6 +36,7 @@ export function createServer(options: ServerOptions): YaiServer {
   const config = options.config;
   const log = options.log ?? ((line: string) => console.log(line));
   const tracker = options.tracker ?? new LatencyTracker();
+  const reconnectGraceMs = options.reconnectGraceMs ?? RECONNECT_GRACE_MS;
   const limiter =
     options.limiter ??
     new RateLimiter({
@@ -129,7 +132,7 @@ export function createServer(options: ServerOptions): YaiServer {
     if (slot.timer) clearTimeout(slot.timer);
     slot.timer = setTimeout(() => {
       if (slot.sockets === 0 && slots.get(callSid) === slot) forgetSlot(callSid, slot);
-    }, RECONNECT_GRACE_MS);
+    }, reconnectGraceMs);
     slot.timer.unref?.();
   }
 

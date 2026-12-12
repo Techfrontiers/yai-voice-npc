@@ -1,6 +1,9 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
+import { loadEnvFile } from "../src/env.js";
+
+loadEnvFile();
 
 /**
  * Text stand-in for a Twilio Conversation Relay call.

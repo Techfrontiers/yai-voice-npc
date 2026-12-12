@@ -128,6 +128,19 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
     const callSid = message.callSid || sessionId;
     const reserved = message.customParameters?.rateReserved === "1";
     if (message.connectionType === "reconnect" && deps.calls.has(sessionId)) {
+      const allowed = deps.onAdopt(callSid, message.from, reserved);
+      if (!allowed) {
+        deps.log(`[yai] rejected reconnect from=${maskCaller(message.from)} reason=rate-limit`);
+        send({
+          type: "text",
+          token: "Yai is busy right now, look-oei. Call again in a little while.",
+          last: true,
+          lang: "en-US",
+        });
+        send({ type: "end", handoffData: JSON.stringify({ reason: "rate-limit" }) });
+        ws.close();
+        return;
+      }
       call = deps.calls.get(sessionId);
       deps.log(`[yai] reconnect session=${sessionId} from=${maskCaller(message.from)}`);
     } else {
@@ -166,7 +179,7 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
   };
 
   const handlePrompt = async (message: PromptMessage): Promise<void> => {
-    if (!call) return;
+    if (closed || !call) return;
     if (message.last === false) return;
     const text = (message.voicePrompt ?? "").trim();
     if (!text) return;
@@ -243,15 +256,19 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
       }
       armSilence();
     } catch (err) {
-      if (ac.signal.aborted || isAbortError(err)) return;
+      if (ac.signal.aborted || isAbortError(err) || closed) return;
       const detail = err instanceof Error ? err.message : String(err);
       deps.log(`[yai] ERROR model turn failed: ${detail}`);
-      if (!sentAny && !ac.signal.aborted) {
+      const spoken = full.trim();
+      if (spoken) {
+        speak("", true);
+        call.session.commitAssistant(spoken);
+      } else {
         const line = fallbackLine(detected);
         speak(line, true);
         call.session.commitAssistant(line);
-        armSilence();
       }
+      if (!closed) armSilence();
     } finally {
       if (inflight === ac) inflight = undefined;
     }
@@ -271,6 +288,7 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
     }
     chain = chain
       .then(async () => {
+        if (closed) return;
         if (message.type === "setup") handleSetup(message as SetupMessage);
         else if (message.type === "prompt") await handlePrompt(message as PromptMessage);
         else if (message.type === "error") {

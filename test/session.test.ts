@@ -24,6 +24,18 @@ test("an interrupt during generation stores the heard fragment and not the unspo
   assert.equal(messages.some((message) => message.content.includes("unspoken")), false);
 });
 
+test("an empty interrupt drops a reply the caller never heard", () => {
+  const session = new Session("en", "Hello");
+  session.noteUser("Tell me a story");
+  session.commitAssistant("Once upon a time there was a very long tale");
+  session.hearOnly("");
+
+  assert.deepEqual(
+    session.history.map((turn) => turn.content),
+    ["Hello", "Tell me a story"],
+  );
+});
+
 test("the model sees the greeting and earlier turns", () => {
   const session = new Session("en", "สวัสดีจ้า");
   session.noteUser("My name is Meena");

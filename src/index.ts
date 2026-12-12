@@ -1,8 +1,10 @@
 import { devWarnings, loadConfig, productionProblems } from "./config.js";
+import { loadEnvFile } from "./env.js";
 import { NvidiaLlm } from "./llm.js";
 import { FALLBACK_MODELS } from "./models.js";
 import { createServer } from "./server.js";
 
+loadEnvFile();
 const config = loadConfig();
 
 if (process.env.NODE_ENV === "production") {

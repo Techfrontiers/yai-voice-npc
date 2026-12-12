@@ -64,6 +64,9 @@ cp .env.example .env
 npm run dev
 ```
 
+`npm run dev`, `npm run simulate`, and `npm run bench` read `.env` from the
+current directory. A variable already set in the environment is left as it is.
+
 In another terminal:
 
 ```bash

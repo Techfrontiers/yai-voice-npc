@@ -43,14 +43,16 @@ export class Session {
 
   /**
    * Caller barged in.
-   * If the latest line is still playing, replace it with what was heard.
-   * If a reply is still being generated, store `heard` as the assistant line.
+   * If the latest line is still playing, keep only what was heard.
+   * An empty interrupt means none of it was played, so that line is dropped.
+   * If a reply is still being generated, store `heard` when there is any.
    */
   hearOnly(heard: string): void {
     const text = heard.trim();
     const last = this.history[this.history.length - 1];
     if (this.playbackOpen && last?.role === "assistant") {
       if (text) last.content = text;
+      else this.history.pop();
       this.playbackOpen = false;
       return;
     }

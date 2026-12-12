@@ -1,5 +1,8 @@
+import { loadEnvFile } from "../src/env.js";
 import { NvidiaLlm } from "../src/llm.js";
 import { DEFAULT_MODEL, FALLBACK_MODELS } from "../src/models.js";
+
+loadEnvFile();
 
 /**
  * Time-to-first-token for the default model and the small fallbacks.
