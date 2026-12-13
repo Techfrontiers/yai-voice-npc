@@ -6,6 +6,7 @@ import { LatencyTracker, roundMs } from "./latency.js";
 import { fallbackLines } from "./models.js";
 import { fallbackLine, goodbyeLine, HINTS, silenceNudge, systemPrompt } from "./persona.js";
 import { maskCaller } from "./rateLimit.js";
+import { SpeakerTiming } from "./speakerTiming.js";
 import { Session } from "./session.js";
 
 const SILENCE_NUDGE_MS = 30_000;
@@ -64,7 +65,7 @@ type Outbound = {
 function warnModel(deps: RelayDeps, summary: { avgFirstSpokenMs: number; failures: number; empties: number }): void {
   if (deps.tracker.consumeWarning()) {
     deps.log(
-      `[yai] average time to first spoken token is ${roundMs(summary.avgFirstSpokenMs)}ms, over 2000ms. Benchmark a fallback, set NVIDIA_MODEL, and restart:`,
+      `[yai] average time to send the first text token is ${roundMs(summary.avgFirstSpokenMs)}ms, over 2000ms. Benchmark a fallback, set NVIDIA_MODEL, and restart:`,
     );
     for (const line of fallbackLines()) deps.log(`[yai]   ${line}`);
   }
@@ -77,6 +78,7 @@ function warnModel(deps: RelayDeps, summary: { avgFirstSpokenMs: number; failure
 }
 
 export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
+  const speakers = new SpeakerTiming();
   let chain: Promise<void> = Promise.resolve();
   let call: LiveCall | undefined;
   let inflight: AbortController | undefined;
@@ -131,9 +133,10 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
   const handleInterrupt = (message: InterruptMessage): void => {
     const heard = message.utteranceUntilInterrupt ?? "";
     deps.log(
-      `[yai] interrupt call=${call?.callSid ?? "?"} heard=${JSON.stringify(heard).slice(0, 120)} after=${message.durationUntilInterruptMs ?? "?"}ms`,
+      `[yai] interrupt call=${call?.callSid ?? "?"} playedChars=${heard.length} after=${message.durationUntilInterruptMs ?? "?"}ms`,
     );
     inflight?.abort();
+    speakers.interrupt();
     call?.session.hearOnly(heard);
     if (call && !closed) armSilence();
   };
@@ -177,7 +180,7 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
         caller: message.from ?? "anonymous",
         callSid,
       };
-      if ((message.from ?? "").toLowerCase().startsWith("client:")) {
+      if (!deps.config.multilingualStt && (message.from ?? "").toLowerCase().startsWith("client:")) {
         call.session.language = "th";
         call.session.relayLanguage = "th-TH";
       }
@@ -197,12 +200,13 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
     armSilence();
   };
 
-  const handlePrompt = async (message: PromptMessage): Promise<void> => {
+  const handlePrompt = async (message: PromptMessage, receivedAt: number): Promise<void> => {
     if (closed || !call) return;
     if (message.last === false) return;
     const text = (message.voicePrompt ?? "").trim();
     if (!text) return;
 
+    speakers.startPrompt(receivedAt);
     inflight?.abort();
     const ac = new AbortController();
     inflight = ac;
@@ -216,8 +220,7 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
       send({
         type: "language",
         ttsLanguage: target,
-        transcriptionLanguage: target,
-        hints: HINTS[detected],
+        ...(deps.config.multilingualStt ? {} : { transcriptionLanguage: target, hints: HINTS[detected] }),
       });
       call.session.relayLanguage = target;
       deps.log(`[yai] language ${target} call=${call.callSid}`);
@@ -235,19 +238,30 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
       const outbound: Outbound = { type: "text", token, last };
       if (!sentAny) outbound.lang = target;
       sentAny = true;
-      if (spokenAt === undefined && token) spokenAt = performance.now();
+      if (spokenAt === undefined && token) {
+        spokenAt = performance.now();
+        speakers.firstText(spokenAt);
+      }
       send(outbound);
     };
 
+    // Aborting the fetch also releases a pending SSE read. Callers who
+    // interrupt or hang up must never hear the timeout recovery line.
+    const idle = new AbortController();
+    const signal = AbortSignal.any([ac.signal, idle.signal]);
+    const armDeadline = () => setTimeout(() => idle.abort(), deps.config.modelIdleTimeoutMs);
+    let deadline = armDeadline();
     try {
       const messages = call.session.messagesForModel(systemPrompt(detected));
-      for await (const chunk of deps.llm.stream(messages, ac.signal)) {
-        if (ac.signal.aborted) return;
+      for await (const chunk of deps.llm.stream(messages, signal)) {
+        signal.throwIfAborted();
+        clearTimeout(deadline);
+        deadline = armDeadline();
         if (llmFirst === undefined) llmFirst = performance.now();
         full += chunk;
         speak(chunk, false);
       }
-      if (ac.signal.aborted) return;
+      signal.throwIfAborted();
       if (!full.trim()) {
         const summary = deps.tracker.recordEmpty();
         deps.log(
@@ -275,12 +289,14 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
       }
       armSilence();
     } catch (err) {
-      if (ac.signal.aborted || isAbortError(err) || closed) return;
+      if (ac.signal.aborted || closed || (isAbortError(err) && !idle.signal.aborted)) return;
       const detail = err instanceof Error ? err.message : String(err);
       const summary = deps.tracker.recordFailure();
-      if (/NVIDIA 404\b/.test(detail)) {
+      if (idle.signal.aborted) {
+        deps.log(`[yai] ERROR model idle timeout after ${deps.config.modelIdleTimeoutMs}ms`);
+      } else if (/NVIDIA 404\b/.test(detail)) {
         deps.log(
-          `[yai] ERROR model ${deps.config.nvidiaModel} returned 404. This NVIDIA key cannot call it. failed=${summary.failures} empty=${summary.empties} ${detail.slice(0, 240)}`,
+          `[yai] ERROR model ${deps.config.nvidiaModel} returned 404. This NVIDIA key cannot call it. failed=${summary.failures} empty=${summary.empties}`,
         );
       } else if (/reasoning only/i.test(detail)) {
         deps.log(
@@ -288,7 +304,7 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
         );
       } else {
         deps.log(
-          `[yai] ERROR model turn failed: ${detail} failed=${summary.failures} empty=${summary.empties}`,
+          `[yai] ERROR model turn failed=${summary.failures} empty=${summary.empties}`,
         );
       }
       warnModel(deps, summary);
@@ -303,16 +319,29 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
       }
       if (!closed) armSilence();
     } finally {
+      clearTimeout(deadline);
       if (inflight === ac) inflight = undefined;
     }
   };
 
   ws.on("message", (data) => {
-    let message: { type?: string };
+    const receivedAt = performance.now();
+    let message: { type?: string; name?: unknown; value?: unknown };
     try {
       message = JSON.parse(data.toString()) as { type?: string };
     } catch {
       deps.log("[yai] ignored non-json websocket message");
+      return;
+    }
+    // Process events immediately, even while the model is streaming.
+    if (message.type === "info" || message.type === "debug") {
+      const gap = speakers.event(message.name, message.value, receivedAt);
+      if (gap) {
+        deps.tracker.recordGap(gap.gapMs);
+        deps.log(
+          `[yai] relay gapMs=${roundMs(gap.gapMs)} promptMs=${roundMs(gap.promptMs)} appMs=${roundMs(gap.appMs)} playbackMs=${roundMs(gap.playbackMs)}`,
+        );
+      }
       return;
     }
     if (message.type === "interrupt") {
@@ -323,10 +352,9 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
       .then(async () => {
         if (closed) return;
         if (message.type === "setup") handleSetup(message as SetupMessage);
-        else if (message.type === "prompt") await handlePrompt(message as PromptMessage);
+        else if (message.type === "prompt") await handlePrompt(message as PromptMessage, receivedAt);
         else if (message.type === "error") {
-          const description = (message as { description?: string }).description ?? "unknown";
-          deps.log(`[yai] conversation relay error: ${description}`);
+          deps.log("[yai] conversation relay error");
         }
       })
       .catch((err: unknown) => {

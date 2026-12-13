@@ -154,6 +154,9 @@ export function createServer(options: ServerOptions): YaiServer {
         turns: stats.n,
         failedTurns: stats.failures,
         emptyTurns: stats.empties,
+        relayGap: tracker.gapSummary(),
+        avgFirstTextSentMs: stats.n > 0 ? roundMs(stats.avgFirstSpokenMs) : null,
+        // Legacy field, measured before audio playback.
         avgFirstSpokenMs: stats.n > 0 ? roundMs(stats.avgFirstSpokenMs) : null,
       });
       return;

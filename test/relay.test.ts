@@ -95,7 +95,8 @@ test("setup, prompts, language switching, and memory", async () => {
 
     const language = inbox.messages.find((message) => message.type === "language");
     assert.equal(language?.ttsLanguage, "en-US");
-    assert.equal(language?.transcriptionLanguage, "en-US");
+    assert.equal(language?.transcriptionLanguage, undefined);
+    assert.equal(language?.hints, undefined);
     const firstText = inbox.messages.find((message) => message.type === "text");
     assert.equal(firstText?.lang, "en-US");
     assert.match(inbox.texts().join(""), /Meena/);
@@ -112,7 +113,7 @@ test("setup, prompts, language switching, and memory", async () => {
     );
     const thaiSwitch = inbox.messages.slice(beforeThai).find((message) => message.type === "language");
     assert.equal(thaiSwitch?.ttsLanguage, "th-TH");
-    assert.equal(thaiSwitch?.transcriptionLanguage, "th-TH");
+    assert.equal(thaiSwitch?.transcriptionLanguage, undefined);
     assert.match(inbox.texts().join(""), /กินข้าว/);
     assert.match(llm.calls[1]?.map((message) => message.content).join("\n") ?? "", /Hello, it is Meena/);
     assert.ok(logs.some((line) => line.includes("avgFirstSpoken=")));
@@ -124,7 +125,7 @@ test("setup, prompts, language switching, and memory", async () => {
 
 test("an interrupt keeps the heard words and drops the rest of the reply", async () => {
   const llm = new ScriptedLlm();
-  const { port, close } = await listen(llm);
+  const { port, close, logs } = await listen(llm);
   try {
     const ws = await openSocket(port);
     const inbox = new Inbox(ws);
@@ -153,6 +154,7 @@ test("an interrupt keeps the heard words and drops the rest of the reply", async
     const transcript = followUp.map((message) => message.content).join("\n");
     assert.match(transcript, /Heard this\./);
     assert.equal(transcript.includes("NOT HEARD"), false);
+    assert.ok(logs.every(line => !line.includes("Heard this.")));
     ws.close();
   } finally {
     await close();
@@ -320,11 +322,11 @@ function abortError(): Error {
 
 async function listen(
   llm: LlmClient,
-  options: { graceMs?: number; perNumber?: string } = {},
+  options: { graceMs?: number; perNumber?: string; config?: Partial<Config> } = {},
 ): Promise<{ port: number; close: () => Promise<void>; logs: string[] }> {
   const logs: string[] = [];
   const app = createServer({
-    config: testConfig(options.perNumber),
+    config: { ...testConfig(options.perNumber), ...options.config },
     llm,
     log: (line) => logs.push(line),
     reconnectGraceMs: options.graceMs,
@@ -360,3 +362,73 @@ function openSocket(port: number): Promise<WebSocket> {
 async function closeQuietly(app: YaiServer): Promise<void> {
   await app.close().catch(() => undefined);
 }
+
+test("Relay gap events bypass a busy stream, exclude greetings and count each turn once", async (t) => {
+  const { port, close, logs } = await listen(new ScriptedLlm());
+  t.after(close);
+  const ws = await openSocket(port);
+  const inbox = new Inbox(ws);
+  wsSend(ws, setup("VX-measure"));
+  const info = (name: string, value: boolean) => wsSend(ws, { type: "info", name, value });
+  info("agentSpeaking", true);
+  info("agentSpeaking", false);
+  info("clientSpeaking", true);
+  info("clientSpeaking", false);
+  wsSend(ws, { type: "prompt", voicePrompt: "SLOW story", last: true });
+  await inbox.until(() => inbox.texts().length > 0);
+  info("agentSpeaking", true);
+  info("agentSpeaking", true);
+  wsSend(ws, { type: "interrupt", utteranceUntilInterrupt: "private" });
+  wsSend(ws, { type: "prompt", voicePrompt: "hello again", last: true });
+  await inbox.until(() => inbox.texts().some(s => s.includes("again")));
+  const health = await (await fetch(`http://127.0.0.1:${port}/health`)).json();
+  assert.equal(health.relayGap.samples, 1);
+  assert.ok(Number.isFinite(health.relayGap.p50Ms));
+  assert.equal(logs.filter(line => line.includes("gapMs=")).length, 1);
+  assert.ok(!logs.join("").includes("private"));
+  ws.close();
+});
+
+test("a stalled model returns a short recovery line and the next turn still works", async (t) => {
+  let calls = 0;
+  const llm: LlmClient = {
+    async *stream(_messages, signal) {
+      if (++calls === 1) {
+        await new Promise<void>((_, reject) => {
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        });
+      }
+      yield "I'm back";
+    },
+  };
+  const { port, close, logs } = await listen(llm, { config: { modelIdleTimeoutMs: 60 } });
+  t.after(close);
+  const ws = await openSocket(port);
+  const inbox = new Inbox(ws);
+  wsSend(ws, setup("VX-stall"));
+  wsSend(ws, { type: "prompt", voicePrompt: "hi", last: true });
+  await inbox.until(() => inbox.texts().length > 0);
+  assert.match(inbox.texts()[0], /say that again/);
+  assert.ok(logs.some(line => line.includes("idle timeout")));
+  wsSend(ws, { type: "prompt", voicePrompt: "hello", last: true });
+  await inbox.until(() => inbox.texts().includes("I'm back"));
+  const health = await (await fetch(`http://127.0.0.1:${port}/health`)).json();
+  assert.equal(health.failedTurns, 1);
+  assert.equal(health.turns, 1);
+  assert.equal(health.relayGap.p95Ms, null);
+  ws.close();
+});
+
+test("follow mode switches the recognizer and TTS together for browser calls", async (t) => {
+  const { port, close } = await listen(new ScriptedLlm(), { config: { multilingualStt: false } });
+  t.after(close);
+  const ws = await openSocket(port);
+  const inbox = new Inbox(ws);
+  wsSend(ws, setup("VX-follow", { from: "client:owner" }));
+  wsSend(ws, { type: "prompt", voicePrompt: "hello", last: true });
+  await inbox.until(() => inbox.texts().length > 0);
+  const language = inbox.messages.find(m => m.type === "language");
+  assert.equal(language?.ttsLanguage, "en-US");
+  assert.equal(language?.transcriptionLanguage, "en-US");
+  ws.close();
+});

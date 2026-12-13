@@ -14,7 +14,7 @@ export type ChatTurn = {
 export class Session {
   readonly history: ChatTurn[] = [];
   language: CallerLanguage;
-  /** BCP-47 language Conversation Relay is currently using. Starts at multi. */
+  /** BCP-47 language for the relay voice. Starts at multi. */
   relayLanguage = "multi";
   private playbackOpen = false;
 

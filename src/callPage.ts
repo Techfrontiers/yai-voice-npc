@@ -52,7 +52,7 @@ export function callPageHtml(): string {
 <body>
   <main>
     <h1>โทรหายาย</h1>
-    <p>พูดกับยายจากมือถือได้เลย ไม่ต้องโทรไปเบอร์ต่างประเทศ</p>
+    <p>ยายเป็นตัวละคร AI คุยได้ทั้งไทยและอังกฤษ ระบบจะแปลงเสียงเป็นข้อความเพื่อตอบระหว่างสาย</p>
     <label for="passcode">รหัสผ่าน</label>
     <input id="passcode" type="password" autocomplete="current-password" enterkeyhint="go">
     <div class="actions">

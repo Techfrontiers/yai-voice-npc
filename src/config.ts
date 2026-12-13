@@ -23,6 +23,9 @@ export type Config = {
   maxConcurrentCalls: number;
   maxConcurrentPerNumber: number;
   maxCallMinutes: number;
+  speechTimeoutMs: number | null;
+  modelIdleTimeoutMs: number;
+  multilingualStt: boolean;
   sttModelTh: string;
   sttModelEn: string;
   sttModelMulti: string;
@@ -57,6 +60,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     maxConcurrentCalls: numFrom(env, "MAX_CONCURRENT_CALLS", 4),
     maxConcurrentPerNumber: numFrom(env, "MAX_CONCURRENT_PER_NUMBER", 1),
     maxCallMinutes: numFrom(env, "MAX_CALL_MINUTES", 10),
+    speechTimeoutMs: env.SPEECH_TIMEOUT_MS === "provider"
+      ? null : boundedMs(env, "SPEECH_TIMEOUT_MS", 600, 5000, 600),
+    modelIdleTimeoutMs: boundedMs(env, "MODEL_IDLE_TIMEOUT_MS", 1000, 30000, 4500),
+    multilingualStt: env.RELAY_STT_MODE !== "follow",
     sttModelTh: strFrom(env, "STT_MODEL_TH", "nova-2-general"),
     sttModelEn: strFrom(env, "STT_MODEL_EN", "nova-3-general"),
     sttModelMulti: strFrom(env, "STT_MODEL_MULTI", "nova-3-general"),
@@ -90,6 +97,11 @@ function numFrom(env: NodeJS.ProcessEnv, name: string, fallback: number): number
   if (!raw) return fallback;
   const value = Number(raw);
   return Number.isFinite(value) ? value : fallback;
+}
+
+function boundedMs(env: NodeJS.ProcessEnv, name: string, min: number, max: number, fallback: number): number {
+  const ms = numFrom(env, name, fallback);
+  return Number.isInteger(ms) && ms >= min && ms <= max ? ms : fallback;
 }
 
 export function isVoiceConfigured(voiceId: string): boolean {
