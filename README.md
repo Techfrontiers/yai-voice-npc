@@ -60,6 +60,8 @@ See [deployment instructions](DEPLOY.md) for HTTPS, systemd, the optional browse
 
 With the model configured, `npm run simulate` exercises Thai and English text over a local WebSocket. It uses the model API and skips Twilio. Without a key it exits early. To compare providers' model IDs on a compatible endpoint, run `NVIDIA_BENCH_PERSONA=1 NVIDIA_BENCH_MODELS=model-a,model-b npm run bench`. Both commands may incur model charges.
 
+For a six-turn conversation about selling handmade bags, run `npm run simulate -- --care` with a configured local model endpoint. This also uses the model API. Review the replies together. Yai should show interest in the first sale, ask a short question tied to the story, and build on the answer without grilling the caller. She should answer the request for advice directly, acknowledge the worry about time, and leave questions out when the caller asks her to listen or says good night. The script checks for missing replies and fallbacks. A human judges the conversation.
+
 For real audio tests, try the following on the owner's browser page and again from a telephone.
 
 | Caller action | Listen for |

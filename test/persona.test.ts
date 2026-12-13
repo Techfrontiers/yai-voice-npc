@@ -38,3 +38,17 @@ test("English guards work at every chunk boundary without holding a whole senten
     assert.equal(filter.filtered, false);
   }
 });
+
+test("both personas encourage one relevant follow-up and leave room to listen", () => {
+  const thai = systemPrompt("th");
+  assert.match(thai, /ถามต่อ.*หนึ่งคำถาม/);
+  assert.match(thai, /ไม่ถามซ้ำ/);
+  assert.match(thai, /แค่อยากให้ฟัง/);
+  assert.match(thai, /ห้ามชวนคุยเรื่องอาหาร/);
+
+  const english = systemPrompt("en");
+  assert.match(english, /one short follow-up question/);
+  assert.match(english, /already answered/);
+  assert.match(english, /just listen/);
+  assert.match(english, /Never bring up food/);
+});
