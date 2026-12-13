@@ -209,7 +209,7 @@ function say(ws: WebSocket, text: string, lang: string): Promise<string> {
     const chunks: string[] = [];
     const timer = setTimeout(() => {
       cleanup();
-      reject(new Error("Timed out waiting for Yai. The NVIDIA call may be slow or the key may be rejected."));
+      reject(new Error("Timed out waiting for Yai. The model may be slow or the key may be rejected."));
     }, 60_000);
     const onMessage = (data: WebSocket.RawData) => {
       const message = JSON.parse(data.toString()) as { type?: string; token?: string; last?: boolean };

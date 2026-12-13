@@ -18,33 +18,56 @@ export type LatencySummary = {
   broken: boolean;
 };
 
+type Gap = { gapMs: number; promptMs: number; appMs: number; playbackMs: number };
+
+function distribution(values: number[]) {
+  const sorted = [...values].sort((a, b) => a - b);
+  const n = sorted.length;
+  const percentile = (q: number) => n ? roundMs(sorted[Math.ceil(n * q) - 1]) : null;
+  return {
+    samples: n, p50Ms: percentile(0.5), p95Ms: percentile(0.95), maxMs: percentile(1),
+    under1s: sorted.filter(ms => ms < 1000).length,
+    atLeast5s: sorted.filter(ms => ms >= 5000).length,
+  };
+}
+
 export class LatencyTracker {
   private count = 0;
   private sentSum = 0;
   private llmSum = 0;
   private totalSum = 0;
-  private readonly gaps: number[] = [];
+  private readonly gaps: Gap[] = [];
+  private readonly modelStarts: number[] = [];
   readonly speakerEvents: Record<SpeakerEvent, number> = {
     clientStart: 0, clientStop: 0, agentStart: 0, agentStop: 0, unparsed: 0, other: 0,
   };
 
-  recordGap(ms: number): void {
-    this.gaps.push(ms);
+  recordGap(gap: Gap): void {
+    this.gaps.push(gap);
     if (this.gaps.length > 100) this.gaps.shift();
   }
 
   gapSummary() {
-    const sorted = [...this.gaps].sort((a, b) => a - b);
-    const n = sorted.length;
-    const percentile = (q: number) => n ? roundMs(sorted[Math.ceil(n * q) - 1]) : null;
-    return { samples: n, p50Ms: percentile(0.5), p95Ms: percentile(0.95) };
+    return {
+      ...distribution(this.gaps.map(g => g.gapMs)),
+      prompt: distribution(this.gaps.map(g => g.promptMs)),
+      app: distribution(this.gaps.map(g => g.appMs)),
+      playback: distribution(this.gaps.map(g => g.playbackMs)),
+    };
   }
+
+  modelStartSummary() {
+    return distribution(this.modelStarts);
+  }
+
   failures = 0;
   empties = 0;
   private warned = false;
   private brokenWarned = false;
 
   record(turn: TurnTiming): LatencySummary {
+    this.modelStarts.push(turn.llmFirstTokenMs);
+    if (this.modelStarts.length > 100) this.modelStarts.shift();
     this.count++;
     this.sentSum += turn.firstSpokenMs;
     this.llmSum += turn.llmFirstTokenMs;

@@ -1,9 +1,9 @@
 import type { WebSocket } from "ws";
 import type { Config } from "./config.js";
+import { closingPrompt, FarewellTimer, isFarewell, isSignOffReply, quickReply } from "./farewell.js";
 import { bcp47, callLanguage, detectCallerLanguage } from "./language.js";
 import { isAbortError, type LlmClient } from "./llm.js";
 import { LatencyTracker, roundMs } from "./latency.js";
-import { fallbackLines } from "./models.js";
 import { busyLine, fallbackLine, goodbyeLine, HINTS, silenceNudge, systemPrompt } from "./persona.js";
 import { ReplyLanguage } from "./replyLanguage.js";
 import { maskCaller } from "./rateLimit.js";
@@ -66,15 +66,13 @@ type Outbound = {
 function warnModel(deps: RelayDeps, summary: { avgFirstSpokenMs: number; failures: number; empties: number }): void {
   if (deps.tracker.consumeWarning()) {
     deps.log(
-      `[yai] average time to send the first text token is ${roundMs(summary.avgFirstSpokenMs)}ms, over 2000ms. Benchmark a fallback, set NVIDIA_MODEL, and restart:`,
+      `[yai] average time to send the first text token is ${roundMs(summary.avgFirstSpokenMs)}ms, over 2000ms. Compare modelFirstToken with relayGap in /health.`,
     );
-    for (const line of fallbackLines()) deps.log(`[yai]   ${line}`);
   }
   if (deps.tracker.consumeBrokenWarning()) {
     deps.log(
-      `[yai] model ${deps.config.nvidiaModel} is broken on this key (failed=${summary.failures} empty=${summary.empties}). Benchmark a fallback, set NVIDIA_MODEL, and restart:`,
+      `[yai] model ${deps.config.nvidiaModel} is broken on this key (failed=${summary.failures} empty=${summary.empties}). Compare modelFirstToken with relayGap in /health.`,
     );
-    for (const line of fallbackLines()) deps.log(`[yai]   ${line}`);
   }
 }
 
@@ -87,6 +85,10 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
   let clearDuration: (() => void) | undefined;
   let nudged = false;
   let closed = false;
+  let waitingForText = false;
+  let closingTurn = false;
+  let awaitingSignOff = false;
+  const farewell = new FarewellTimer(() => endCall("goodbye"));
 
   const send = (message: Outbound): void => {
     if (ws.readyState !== ws.OPEN) return;
@@ -105,6 +107,7 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
     const timer = setTimeout(() => {
       if (closed || !call) return;
       if (!nudged) {
+        awaitingSignOff = false;
         nudged = true;
         const line = silenceNudge(lang);
         send({ type: "text", token: line, last: true, lang: bcp47(lang) });
@@ -112,26 +115,41 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
         armSilence();
         return;
       }
-      void finishCall("silence");
+      // An unattended line should not read personal details aloud.
+      const line = goodbyeLine(lang);
+      farewell.begin();
+      send({ type: "text", token: line, last: true, lang: bcp47(lang) });
+      call.session.commitAssistant(line);
+      farewell.sent();
     }, wait);
     timer.unref?.();
     clearSilence = () => clearTimeout(timer);
   };
 
-  const finishCall = async (reason: string): Promise<void> => {
+  function endCall(reason: string): void {
     if (closed || !call) return;
-    const lang = call.session.language;
-    const line = goodbyeLine(lang);
-    send({ type: "text", token: line, last: true, lang: bcp47(lang) });
-    call.session.commitAssistant(line);
-    send({ type: "end", handoffData: JSON.stringify({ reason }) });
     closed = true;
+    inflight?.abort();
+    farewell.cancel();
     stopSilence();
     clearDuration?.();
+    send({ type: "end", handoffData: JSON.stringify({ reason }) });
     ws.close();
-  };
+  }
+
+  // Suspend before transcription finishes so a last-second correction wins.
+  function resumeConversation(): void {
+    if (closed || (!farewell.active && !closingTurn)) return;
+    awaitingSignOff = farewell.active;
+    farewell.cancel();
+    if (closingTurn) inflight?.abort();
+    closingTurn = false;
+    nudged = false;
+    armSilence();
+  }
 
   const handleInterrupt = (message: InterruptMessage): void => {
+    resumeConversation();
     const heard = message.utteranceUntilInterrupt ?? "";
     deps.log(
       `[yai] interrupt call=${call?.callSid ?? "?"} playedChars=${heard.length} after=${message.durationUntilInterruptMs ?? "?"}ms`,
@@ -181,7 +199,7 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
     if (minutes > 0) {
       const timer = setTimeout(() => {
         deps.log(`[yai] max call length reached call=${callSid}`);
-        void finishCall("max-duration");
+        endCall("max-duration");
       }, minutes * 60 * 1000);
       timer.unref?.();
       clearDuration = () => clearTimeout(timer);
@@ -195,16 +213,22 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
     const text = (message.voicePrompt ?? "").trim();
     if (!text) return;
 
-    speakers.startPrompt(receivedAt);
-    inflight?.abort();
-    const ac = new AbortController();
-    inflight = ac;
     stopSilence();
     nudged = false;
+    const acknowledge = awaitingSignOff && isSignOffReply(text);
+    awaitingSignOff = false;
+    if (acknowledge) {
+      speakers.interrupt();
+      farewell.acknowledge();
+      return;
+    }
+    speakers.startPrompt(receivedAt);
+    const closing = isFarewell(text);
 
     const { mode, language, history } = call.session;
+    const hasContext = history.some(turn => turn.role === "user");
     const detected = mode === "auto"
-      ? detectCallerLanguage(text, message.lang, language, !history.some(turn => turn.role === "user"))
+      ? detectCallerLanguage(text, message.lang, language, !hasContext)
       : mode;
     call.session.language = detected;
     const target = bcp47(detected);
@@ -219,6 +243,21 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
     }
 
     call.session.noteUser(text);
+    const direct = closing ? (!hasContext ? goodbyeLine(detected) : undefined) : quickReply(text, detected);
+    if (direct) {
+      if (closing) farewell.begin();
+      speakers.firstText(performance.now());
+      send({ type: "text", token: direct, last: true, lang: target });
+      call.session.commitAssistant(direct);
+      if (closing) farewell.sent();
+      else armSilence();
+      return;
+    }
+
+    const ac = new AbortController();
+    inflight = ac;
+    waitingForText = true;
+    closingTurn = closing;
     const started = performance.now();
     let llmFirst: number | undefined;
     let spokenAt: number | undefined;
@@ -228,13 +267,18 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
     const speak = (token: string, last: boolean): void => {
       if (ac.signal.aborted) return;
       const outbound: Outbound = { type: "text", token, last };
-      if (!sentAny) outbound.lang = target;
+      if (!sentAny) {
+        outbound.lang = target;
+        waitingForText = false;
+        if (closing) farewell.begin();
+      }
       sentAny = true;
       if (spokenAt === undefined && token) {
         spokenAt = performance.now();
         speakers.firstText(spokenAt);
       }
       send(outbound);
+      if (closing && last) farewell.sent();
     };
 
     // Aborting the fetch also releases a pending SSE read. Callers who
@@ -250,7 +294,9 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
         full += text;
         speak(text, false);
       };
-      const messages = call.session.messagesForModel(systemPrompt(detected));
+      const messages = closing
+        ? call.session.messagesForModel(closingPrompt(detected), 120)
+        : call.session.messagesForModel(systemPrompt(detected));
       for await (const chunk of deps.llm.stream(messages, signal)) {
         signal.throwIfAborted();
         clearTimeout(deadline);
@@ -262,7 +308,7 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
       forward(filter.push("", true));
       if (filter.filtered) deps.log(`[yai] filtered reply language lang=${detected} fallback=${!full.trim()}`);
       if (!full.trim() && filter.filtered) {
-        const line = fallbackLine(detected);
+        const line = closing ? goodbyeLine(detected) : fallbackLine(detected);
         speak(line, true);
         call.session.commitAssistant(line);
       } else if (!full.trim()) {
@@ -271,7 +317,7 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
           `[yai] ERROR empty reply from ${deps.config.nvidiaModel}. No speakable text. failed=${summary.failures} empty=${summary.empties}`,
         );
         warnModel(deps, summary);
-        const line = fallbackLine(detected);
+        const line = closing ? goodbyeLine(detected) : fallbackLine(detected);
         speak(line, true);
         call.session.commitAssistant(line);
       } else {
@@ -290,16 +336,16 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
         );
         warnModel(deps, summary);
       }
-      armSilence();
+      if (!closing) armSilence();
     } catch (err) {
       if (ac.signal.aborted || closed || (isAbortError(err) && !idle.signal.aborted)) return;
       const detail = err instanceof Error ? err.message : String(err);
       const summary = deps.tracker.recordFailure();
       if (idle.signal.aborted) {
         deps.log(`[yai] ERROR model idle timeout after ${deps.config.modelIdleTimeoutMs}ms`);
-      } else if (/NVIDIA 404\b/.test(detail)) {
+      } else if (/(?:NVIDIA|LLM) 404\b/.test(detail)) {
         deps.log(
-          `[yai] ERROR model ${deps.config.nvidiaModel} returned 404. This NVIDIA key cannot call it. failed=${summary.failures} empty=${summary.empties}`,
+          `[yai] ERROR model ${deps.config.nvidiaModel} returned 404. Check the configured endpoint and model ID. failed=${summary.failures} empty=${summary.empties}`,
         );
       } else if (/reasoning only/i.test(detail)) {
         deps.log(
@@ -316,14 +362,18 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
         speak("", true);
         call.session.commitAssistant(spoken);
       } else {
-        const line = fallbackLine(detected);
+        const line = closing ? goodbyeLine(detected) : fallbackLine(detected);
         speak(line, true);
         call.session.commitAssistant(line);
       }
-      if (!closed) armSilence();
+      if (!closed && !closing) armSilence();
     } finally {
       clearTimeout(deadline);
-      if (inflight === ac) inflight = undefined;
+      if (inflight === ac) {
+        inflight = undefined;
+        waitingForText = false;
+        closingTurn = false;
+      }
     }
   };
 
@@ -342,9 +392,11 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
       // Count only fixed categories. Never persist a provider payload.
       const event = speakerEvent(direct ? message.type : message.name, message.value);
       deps.tracker.speakerEvents[event]++;
+      if (event === "clientStart") resumeConversation();
+      if (event === "agentStart" || event === "agentStop") farewell.playback(event === "agentStart");
       const gap = speakers.observe(event, receivedAt);
       if (gap) {
-        deps.tracker.recordGap(gap.gapMs);
+        deps.tracker.recordGap(gap);
         deps.log(
           `[yai] relay gapMs=${roundMs(gap.gapMs)} promptMs=${roundMs(gap.promptMs)} appMs=${roundMs(gap.appMs)} playbackMs=${roundMs(gap.playbackMs)}`,
         );
@@ -354,6 +406,15 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
     if (message.type === "interrupt") {
       handleInterrupt(message as InterruptMessage);
       return;
+    }
+    if (message.type === "prompt") {
+      const prompt = message as PromptMessage;
+      if (typeof prompt.voicePrompt !== "string" || !prompt.voicePrompt.trim()) return;
+      resumeConversation();
+      if (prompt.last === false) return;
+      // The caller continued while the model was still thinking. The new
+      // request includes their earlier words, so do not wait for a stale reply.
+      if (waitingForText) inflight?.abort();
     }
     chain = chain
       .then(async () => {
@@ -372,6 +433,7 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
 
   ws.on("close", () => {
     closed = true;
+    farewell.cancel();
     inflight?.abort();
     stopSilence();
     clearDuration?.();

@@ -19,11 +19,10 @@ export type LlmOptions = {
 };
 
 /**
- * OpenAI-compatible streaming chat against NVIDIA's free API
- * (https://integrate.api.nvidia.com/v1/chat/completions).
+ * Streaming chat on the configured OpenAI-compatible endpoint, including Gemini.
  * Reasoning traces are dropped. Only speakable text is yielded.
  */
-export class NvidiaLlm implements LlmClient {
+export class StreamingLlm implements LlmClient {
   private readonly fetchImpl: typeof fetch;
 
   constructor(private readonly options: LlmOptions) {
@@ -51,7 +50,7 @@ export class NvidiaLlm implements LlmClient {
 
     if (!response.ok || !response.body) {
       const detail = await response.text().catch(() => "");
-      throw new Error(`NVIDIA ${response.status}: ${detail.slice(0, 300)}`);
+      throw new Error(`LLM ${response.status}: ${detail.slice(0, 300)}`);
     }
 
     const filter = new SpokenFilter();
@@ -67,7 +66,7 @@ export class NvidiaLlm implements LlmClient {
         continue;
       }
       const failure = streamError(parsed);
-      if (failure) throw new Error(`NVIDIA stream: ${failure}`);
+      if (failure) throw new Error(`LLM stream: ${failure}`);
       if (hasReasoning(parsed)) sawReasoning = true;
       const token = contentFromChunk(parsed);
       if (!token) continue;
@@ -85,7 +84,7 @@ export class NvidiaLlm implements LlmClient {
     }
     if (!yielded && sawReasoning) {
       throw new Error(
-        `NVIDIA stream: reasoning only, no reply text from ${this.options.model}`,
+        `LLM stream: reasoning only, no reply text from ${this.options.model}`,
       );
     }
   }

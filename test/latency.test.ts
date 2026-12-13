@@ -52,9 +52,10 @@ test("speaker timings split the gap into three segments and discard incomplete t
 
 test("percentiles use the last 100 complete gaps only", () => {
   const tracker = new LatencyTracker();
-  assert.deepEqual(tracker.gapSummary(), { samples: 0, p50Ms: null, p95Ms: null });
-  for (let i = 1; i <= 110; i++) tracker.recordGap(i);
-  assert.deepEqual(tracker.gapSummary(), { samples: 100, p50Ms: 60, p95Ms: 105 });
+  assert.equal(tracker.gapSummary().maxMs, null);
+  for (let i = 1; i <= 110; i++) tracker.recordGap({ gapMs: i, promptMs: 0, appMs: i, playbackMs: 0 });
+  const { samples, p50Ms, p95Ms, maxMs } = tracker.gapSummary();
+  assert.deepEqual({ samples, p50Ms, p95Ms, maxMs }, { samples: 100, p50Ms: 60, p95Ms: 105, maxMs: 110 });
 });
 
 test("on/off speaker markers pair once and unknown values produce no timing", () => {
@@ -65,4 +66,21 @@ test("on/off speaker markers pair once and unknown values produce no timing", ()
   assert.equal(clock.event("agentSpeaking", "unknown", 710), undefined);
   assert.equal(clock.event("agentSpeaking", { speaking: true }, 800)?.gapMs, 600);
   assert.equal(clock.event("agentSpeaking", "on", 810), undefined);
+});
+
+test("separates local quick replies, model starts and long playback gaps", () => {
+  const tracker = new LatencyTracker();
+  for (const playbackMs of [499, 500, 4500]) {
+    tracker.recordGap({ promptMs: 250, appMs: 250, playbackMs, gapMs: 500 + playbackMs });
+  }
+  tracker.record({ llmFirstTokenMs: 230, firstSpokenMs: 250, totalMs: 900 });
+  const gap = tracker.gapSummary();
+  assert.equal(gap.under1s, 1);
+  assert.equal(gap.atLeast5s, 1);
+  assert.equal(gap.maxMs, 5000);
+  assert.equal(gap.playback.maxMs, 4500);
+  assert.equal(gap.prompt.samples, 3);
+  assert.equal(gap.app.p50Ms, 250);
+  assert.equal(tracker.modelStartSummary().samples, 1);
+  assert.equal(tracker.modelStartSummary().maxMs, 230);
 });

@@ -1,16 +1,16 @@
 import { loadEnvFile } from "../src/env.js";
-import { NvidiaLlm, type ChatMessage } from "../src/llm.js";
-import { DEFAULT_MODEL, FALLBACK_MODELS } from "../src/models.js";
+import { StreamingLlm, type ChatMessage } from "../src/llm.js";
+import { DEFAULT_MODEL } from "../src/models.js";
 import { systemPrompt } from "../src/persona.js";
 
 loadEnvFile();
 
 /**
- * Time-to-first-token for the default model and the fallbacks.
+ * Time-to-first-token on the configured endpoint.
  * An empty reply is a failure. Total time is never reported as ttft.
  *
  *   npm run bench
- *   NVIDIA_BENCH_MODELS=poolside/laguna-xs-2.1 npm run bench
+ *   NVIDIA_BENCH_MODELS=gemini-3.8-flash npm run bench
  *   NVIDIA_BENCH_PERSONA=1 npm run bench
  *
  * NVIDIA_BENCH_PERSONA=1 sends the real Yai system prompt plus a short
@@ -27,7 +27,7 @@ if (!key) {
 const baseUrl = (process.env.NVIDIA_BASE_URL ?? "https://integrate.api.nvidia.com/v1").replace(/\/$/, "");
 const models = (process.env.NVIDIA_BENCH_MODELS
   ? process.env.NVIDIA_BENCH_MODELS.split(",")
-  : [process.env.NVIDIA_MODEL || DEFAULT_MODEL, ...FALLBACK_MODELS.map((model) => model.id)]
+  : [process.env.NVIDIA_MODEL || DEFAULT_MODEL]
 )
   .map((model) => model.trim())
   .filter((model, index, all) => model && all.indexOf(model) === index);
@@ -35,8 +35,8 @@ const models = (process.env.NVIDIA_BENCH_MODELS
 const persona = process.env.NVIDIA_BENCH_PERSONA === "1";
 const maxTokens = persona ? Number(process.env.NVIDIA_MAX_TOKENS ?? 100) : 40;
 const prompts = [
-  { lang: "en" as const, text: "Ask me, in one short spoken sentence, if I have eaten yet." },
-  { lang: "th" as const, text: "ถามเป็นภาษาไทยหนึ่งประโยคสั้น ๆ ว่ากินข้าวยัง" },
+  { lang: "en" as const, text: "My job interview is tomorrow and I feel nervous." },
+  { lang: "th" as const, text: "พรุ่งนี้หนูจะไปสัมภาษณ์งาน ตื่นเต้นจังเลยยาย" },
 ];
 
 console.log(persona ? `Persona bench, max_tokens=${maxTokens}` : `Short probe, max_tokens=${maxTokens}`);
@@ -46,7 +46,7 @@ type Sample = { model: string; lang: string; ttftMs: number | null; totalMs: num
 const samples: Sample[] = [];
 
 for (const model of models) {
-  const llm = new NvidiaLlm({
+  const llm = new StreamingLlm({
     apiKey: key,
     model,
     baseUrl,
@@ -91,9 +91,9 @@ for (const model of models) {
     continue;
   }
   times.sort((a, b) => a - b);
-  const median = times[Math.floor(times.length / 2)] ?? 0;
+  const median = (times[Math.floor((times.length - 1) / 2)] + times[Math.floor(times.length / 2)]) / 2;
   const mark = median > 2000 ? "  OVER 2s — try another model" : "";
-  console.log(`  ${model}  median ${Math.round(median)}ms${mark}`);
+  console.log(`  ${model}  median ${Math.round(median)}ms  max ${Math.round(times[times.length - 1])}ms  under 1s ${times.filter(t => t < 1000).length}/${times.length}${mark}`);
 }
 
 const anyOk = samples.some((sample) => sample.ttftMs !== null);

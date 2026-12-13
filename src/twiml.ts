@@ -52,7 +52,7 @@ export function conversationRelayTwiml(config: Config, profile: CallLanguage = c
       echoPromptFiltering="true"
       applicationReconnect="true"
       elevenlabsTextNormalization="off"
-      events="speaker-events"${config.speechTimeoutMs === null ? "" : ` speechTimeout="${config.speechTimeoutMs}"`}
+      events="speaker-events"${config.turnDetection ? ' turnDetection="true" turnMinSilence="250"' : ""}${config.speechTimeoutMs === null ? "" : ` speechTimeout="${config.speechTimeoutMs}"`}
       hints="${escapeXml(hints)}">
       <Language code="th-TH" ttsProvider="ElevenLabs" voice="${v}" transcriptionProvider="Deepgram" speechModel="${escapeXml(config.sttModelTh)}"/>
       <Language code="en-US" ttsProvider="ElevenLabs" voice="${v}" transcriptionProvider="Deepgram" speechModel="${escapeXml(config.sttModelEn)}"/>
@@ -62,6 +62,7 @@ export function conversationRelayTwiml(config: Config, profile: CallLanguage = c
       <Parameter name="YaiInitial" value="${initial}"/>
     </ConversationRelay>
   </Connect>
+  <Hangup/>
 </Response>
 `;
 }
