@@ -1,4 +1,5 @@
 import type { Config } from "./config.js";
+import { bcp47, callLanguage, type CallLanguage, type CallerLanguage } from "./language.js";
 import { HINTS, busyLine } from "./persona.js";
 
 /**
@@ -23,23 +24,24 @@ export function escapeXml(value: string): string {
     .replaceAll('"', "&quot;");
 }
 
-export function conversationRelayTwiml(config: Config, options?: { owner?: boolean }): string {
+export function conversationRelayTwiml(config: Config, profile: CallLanguage = callLanguage()): string {
   const voice = voiceAttribute(config.elevenLabsVoiceId, config.elevenLabsVoiceSettings);
   const url = config.publicWsUrl || `wss://localhost:${config.port}/ws`;
   const v = escapeXml(voice);
-  const owner = !config.multilingualStt && options?.owner === true;
-  const listen = owner ? "th-TH" : "multi";
-  const speechModel = owner ? config.sttModelTh : config.sttModelMulti;
-  const hints = owner ? HINTS.th : HINTS.multi;
+  const { initial, mode, owner } = profile;
+  const fixed = mode !== "auto" || (!config.multilingualStt && owner);
+  const listen = fixed ? bcp47(initial) : "multi";
+  const speechModel = fixed ? (initial === "th" ? config.sttModelTh : config.sttModelEn) : config.sttModelMulti;
+  const hints = HINTS[fixed ? initial : "multi"];
   return `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
   <Connect>
     <ConversationRelay
       url="${escapeXml(url)}"
-      welcomeGreeting="${escapeXml(config.welcomeGreeting)}"
+      welcomeGreeting="${escapeXml(config.welcomeGreeting[initial])}"
       welcomeGreetingInterruptible="any"
-      language="th-TH"
-      ttsLanguage="${listen}"
+      language="${bcp47(initial)}"
+      ttsLanguage="${bcp47(initial)}"
       transcriptionLanguage="${listen}"
       ttsProvider="ElevenLabs"
       transcriptionProvider="Deepgram"
@@ -56,6 +58,8 @@ export function conversationRelayTwiml(config: Config, options?: { owner?: boole
       <Language code="en-US" ttsProvider="ElevenLabs" voice="${v}" transcriptionProvider="Deepgram" speechModel="${escapeXml(config.sttModelEn)}"/>
       <Language code="multi" ttsProvider="ElevenLabs" voice="${v}" transcriptionProvider="Deepgram" speechModel="${escapeXml(config.sttModelMulti)}"/>
       <Parameter name="rateReserved" value="1"/>
+      <Parameter name="YaiLanguage" value="${mode}"/>
+      <Parameter name="YaiInitial" value="${initial}"/>
     </ConversationRelay>
   </Connect>
 </Response>
@@ -71,6 +75,6 @@ export function sayAndHangup(message: string, language = "en-US"): string {
 `;
 }
 
-export function busyTwiml(): string {
-  return sayAndHangup(busyLine());
+export function busyTwiml(lang: CallerLanguage): string {
+  return sayAndHangup(busyLine(lang), bcp47(lang));
 }

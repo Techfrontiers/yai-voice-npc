@@ -24,19 +24,17 @@
 
 ## Devpost text description (English)
 
-Yai is a voice-first Thai grandmother you can call. Dial her number and she
-picks up: warm, a little nosy, and certain you have not eaten yet. There is
-no app and no menu. You just talk.
+Yai is a Thai AI grandmother you can call. She picks up with a warm
+greeting, listens to your news and remembers the details until you hang up.
 
-She answers in the caller's language. Thai callers hear natural spoken Thai.
-English callers hear English with a Thai-grandma flavour and the occasional
-"look-oei." She remembers the call, teases gently, and does not break
-character.
+Tell her in Thai that you got a new job. Switch to English and ask what
+you told her. She can tease you gently in either language. There is no
+app or menu on the phone line.
 
 A Twilio number connects through Conversation Relay. ElevenLabs v4 speaks,
-Deepgram listens, and a small WebSocket server streams replies from a small
-NVIDIA model. When the caller changes language, speech recognition and the
-voice follow. Built for Track 2: Voice-First NPC.
+Deepgram listens, and a WebSocket server streams replies from an
+OpenAI-compatible language model. The voice follows the conversation
+between Thai and English. Built for Track 2, Voice-First NPC.
 
 ## What we already have ready
 
@@ -45,7 +43,7 @@ voice follow. Built for Track 2: Voice-First NPC.
   not expire. Only the promo code had a redeem-by date (25 January 2027,
   17:00 PT). Conversation Relay is available on the account.
 - Concept locked: **Yai**, a warm Thai grandmother. She speaks Thai with Thai
-  callers and English, with Thai endearments, with English callers.
+  callers and natural English with English callers.
 - This repo, opened 12 December 2026. First running server is on the
   `cursor/yai-voice-npc-dc1a` branch.
 
@@ -76,12 +74,10 @@ voice follow. Built for Track 2: Voice-First NPC.
   fresh bench: `poolside/laguna-xs-2.1` (~2.2s), `thinkingmachines/inkling-2-small`
   (~6.9s). Not usable here: Gemma 3 4B and 12B (404), `inkling-2-mini`
   (reasoning only).
-- **Language.** Detected per turn from the transcript and from Conversation
-  Relay's `lang`. A `language` message switches TTS and STT (`th-TH` or
-  `en-US`). The session starts on `multi` so the first utterance can be
-  either language. The greeting is short and Thai-first, with one English
-  sentence. Thai replies are Thai. English replies are English with
-  "look-oei".
+- **Language.** The browser starts in Thai and offers fixed English and
+  automatic switching. Phone calls use automatic switching. A clear
+  sentence or language request can switch the voice. Short acknowledgments,
+  numbers and ambiguous names keep the current language.
 - **Character.** She does not break character. Warm, gently teasing, 1–3
   sentences. The call keeps its own memory. An `interrupt` truncates history
   to `utteranceUntilInterrupt`.
@@ -140,7 +136,7 @@ sydear directing. Meena keeps the plan, the repo, and the deadline.
 - Brain: NVIDIA free API, small fast model; benchmark first-call latency,
   swap model if average reply > 2s. (Decided 2026-12-12.)
 - Language: Yai answers in the caller's language (Thai for sydear's testing,
-  English with Thai-grandma accent + occasional Thai words for judges).
+  natural conversational English for judges).
 
 ## Open items
 

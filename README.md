@@ -10,10 +10,18 @@ Built for the [Twilio Voice AI Hackathon](https://twilio.devpost.com/), Track 2,
 
 1. A phone or the passcode-protected browser page connects through Twilio Voice. Twilio posts a signed webhook to `/voice`.
 2. The app returns TwiML for [Conversation Relay](https://www.twilio.com/docs/voice/twiml/connect/conversationrelay). Relay opens a signed WebSocket to `/ws` and sends Deepgram transcripts.
-3. Yai replies in the caller's language. By default, recognition stays multilingual while the voice switches between Thai and English. The app streams text from an OpenAI-compatible chat endpoint to ElevenLabs through Relay.
+3. Yai replies in the caller's language. Phone calls use multilingual recognition by default. The app streams text from an OpenAI-compatible chat endpoint to ElevenLabs through Relay.
 4. An interruption cancels the stream and trims the conversation to what Relay reports was heard. A stalled model gets a short recovery line. A brief reconnect can resume the same session.
 
 The server handles text and keeps session history in memory. A dropped relay can reconnect for 15 seconds. With the default one-call limit, a new call from the same identified caller can take over a disconnected reservation immediately. It starts fresh and counts against the hourly limit. Interrupt logs contain the length of the played text. They omit its contents. Service providers process call data under their own policies. Use fictional details during testing.
+
+## Choosing a language
+
+The owner page defaults to Thai for the entire call. Select English to stay in English or Auto to switch during the conversation. Fixed modes select the matching recognizer, voice, greeting and replies. They keep that choice on a reconnect.
+
+Phone calls use Auto. The browser and +66 calls open in Thai. Other numbers open in English. After the greeting, a clear sentence or a request like “Thai please” or “พูดอังกฤษหน่อย” can switch the voice. Ambiguous fragments such as “OK” or digits keep the current language. Automatic detection is a heuristic and depends on transcription.
+
+Each prompt asks for names in the selected script. The speech filter removes unexpected Thai or Latin text before playback and memory. If a whole reply is filtered out, Yai asks the caller to repeat. A model that ignores the spelling instruction can still lose a name. Test names, brand mentions and intentional switches with real audio before recording a demo.
 
 ## Run and verify locally
 

@@ -18,7 +18,7 @@ export type Config = {
   publicWsUrl: string;
   elevenLabsVoiceId: string;
   elevenLabsVoiceSettings: string;
-  welcomeGreeting: string;
+  welcomeGreeting: typeof DEFAULT_GREETING;
   maxCallsPerNumberPerHour: number;
   maxConcurrentCalls: number;
   maxConcurrentPerNumber: number;
@@ -55,7 +55,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     publicWsUrl: strFrom(env, "PUBLIC_WS_URL"),
     elevenLabsVoiceId: strFrom(env, "ELEVENLABS_VOICE_ID", VOICE_PLACEHOLDER),
     elevenLabsVoiceSettings: strFrom(env, "ELEVENLABS_VOICE_SETTINGS"),
-    welcomeGreeting: strFrom(env, "WELCOME_GREETING", DEFAULT_GREETING),
+    welcomeGreeting: {
+      th: strFrom(env, "WELCOME_GREETING_TH", DEFAULT_GREETING.th),
+      en: strFrom(env, "WELCOME_GREETING_EN", DEFAULT_GREETING.en),
+    },
     maxCallsPerNumberPerHour: numFrom(env, "MAX_CALLS_PER_NUMBER_PER_HOUR", 8),
     maxConcurrentCalls: numFrom(env, "MAX_CONCURRENT_CALLS", 4),
     maxConcurrentPerNumber: numFrom(env, "MAX_CONCURRENT_PER_NUMBER", 1),

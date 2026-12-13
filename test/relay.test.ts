@@ -498,3 +498,105 @@ for (const from of ["client:owner", "+15550102030"]) {
     await finishSocket(reconnect);
   });
 }
+
+async function promptTurn(ws: WebSocket, inbox: Inbox, voicePrompt: string, lang: string) {
+  const start = inbox.messages.length;
+  wsSend(ws, { type: "prompt", voicePrompt, lang, last: true });
+  await inbox.until(() => inbox.messages.slice(start).some(m => m.type === "text" && m.last));
+  const frames = inbox.messages.slice(start).filter(m => m.type === "text");
+  return { lang: frames[0]?.lang, reply: frames.map(m => m.token).join("") };
+}
+
+test("Thai lock resists English STT and model drift, including after reconnect", async t => {
+  const calls: ChatMessage[][] = [];
+  const llm: LlmClient = {
+    async *stream(messages) {
+      calls.push(messages);
+      if (calls.length === 1) {
+        yield "Whoops, ";
+        yield "wrong language!";
+      } else {
+        yield "ยายฟังอยู่จ้ะ";
+        yield " English again!";
+      }
+    },
+  };
+  const { port, close, logs } = await listen(llm, { graceMs: 1000 });
+  t.after(close);
+  const first = await openSocket(port);
+  const inbox = new Inbox(first);
+  const from = "client:owner";
+  wsSend(first, setup("VX-th", { from, customParameters: { YaiLanguage: "th", YaiInitial: "th" } }));
+  const turn = await promptTurn(first, inbox, "Please speak English", "en-US");
+  assert.equal(turn.lang, "th-TH");
+  assert.match(turn.reply, /ว่าอีกที/);
+  assert.doesNotMatch(turn.reply, /[a-z]/i);
+  assert.match(calls[0][1].content, /เอไอ/);
+  await finishSocket(first);
+
+  const second = await openSocket(port);
+  const again = new Inbox(second);
+  wsSend(second, setup("VX-th", { from, connectionType: "reconnect" }));
+  const follow = await promptTurn(second, again, "I got the job!", "en-US");
+  assert.equal(follow.lang, "th-TH");
+  assert.match(follow.reply, /ยายฟังอยู่/);
+  assert.doesNotMatch(follow.reply, /[a-z]/i);
+  assert.doesNotMatch(JSON.stringify(calls[1]), /Whoops|wrong language/);
+  assert.equal(calls[1].at(-2)?.content, turn.reply);
+  assert.equal([...inbox.messages, ...again.messages].some(m => m.type === "language"), false);
+  assert.ok(logs.some(line => line.includes("filtered reply language lang=th fallback=true")));
+  assert.doesNotMatch(logs.join(""), /Whoops|English again|Please speak English/);
+  second.close();
+});
+
+test("English lock removes split endearments before playback and memory", async t => {
+  const calls: ChatMessage[][] = [];
+  const llm: LlmClient = {
+    async *stream(messages) {
+      calls.push(messages);
+      yield "Tell me more";
+      yield ", lo";
+      yield "ok-";
+      yield "oei";
+      yield " ลูกเอ๋ย";
+      yield ".";
+    },
+  };
+  const { port, close } = await listen(llm);
+  t.after(close);
+  const ws = await openSocket(port);
+  const inbox = new Inbox(ws);
+  wsSend(ws, setup("VX-en", { from: "client:owner", customParameters: { YaiLanguage: "en" } }));
+  for (const text of ["หนูชื่อมาลี", "พูดไทยนะ"]) {
+    const turn = await promptTurn(ws, inbox, text, "th-TH");
+    assert.equal(turn.lang, "en-US");
+    assert.equal(turn.reply, "Tell me more.");
+    assert.doesNotMatch(turn.reply, /look|oei|[ก-๛]/i);
+  }
+  assert.match(calls[0][1].content, /AI grandma/);
+  assert.doesNotMatch(JSON.stringify(calls[1].filter(m => m.role !== "user")), /look-oei|[ก-๛]/i);
+  assert.equal(inbox.messages.some(m => m.type === "language"), false);
+  ws.close();
+});
+
+test("a phone call stays in Thai over an English brand, OK and digits, then switches on request", async t => {
+  const llm: LlmClient = {
+    async *stream(messages) {
+      yield messages[0].content.includes("เอไอ") ? "ดีใจด้วยจ้ะ" : "I'm happy for you.";
+    },
+  };
+  const { port, close } = await listen(llm);
+  t.after(close);
+  const ws = await openSocket(port);
+  const inbox = new Inbox(ws);
+  wsSend(ws, setup("VX-auto", { customParameters: { YaiLanguage: "auto", YaiInitial: "en" } }));
+  for (const text of ["ยาย หนูได้งานใหม่แล้ว", "OK", "Google", "123", "หนูทำงานที่ Microsoft Office"]) {
+    assert.deepEqual(await promptTurn(ws, inbox, text, "en-US"), { lang: "th-TH", reply: "ดีใจด้วยจ้ะ" });
+  }
+  assert.equal((await promptTurn(ws, inbox, "ขอคุยภาษาอังกฤษ", "th-TH")).lang, "en-US");
+  assert.equal((await promptTurn(ws, inbox, "อืม", "th-TH")).lang, "en-US");
+  assert.equal((await promptTurn(ws, inbox, "Thai please", "en-US")).lang, "th-TH");
+  assert.deepEqual(inbox.messages.filter(m => m.type === "language").map(m => m.ttsLanguage),
+    ["th-TH", "en-US", "th-TH"]);
+  ws.close();
+});

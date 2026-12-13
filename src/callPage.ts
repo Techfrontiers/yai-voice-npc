@@ -27,7 +27,8 @@ export function callPageHtml(): string {
     h1 { font-size: 2rem; margin: 0 0 8px; }
     p { margin: 0 0 20px; line-height: 1.45; }
     label { display: block; font-size: 1rem; margin-bottom: 8px; }
-    input {
+    select { margin-bottom: 16px; color: inherit; }
+    input, select {
       width: 100%;
       font-size: 1.125rem;
       padding: 14px 16px;
@@ -53,6 +54,12 @@ export function callPageHtml(): string {
   <main>
     <h1>โทรหายาย</h1>
     <p>ยายเป็นตัวละคร AI คุยได้ทั้งไทยและอังกฤษ ระบบจะแปลงเสียงเป็นข้อความเพื่อตอบระหว่างสาย</p>
+    <label for="language">ภาษาที่คุยกับยาย</label>
+    <select id="language">
+      <option value="th" selected>ไทยตลอดสาย</option>
+      <option value="en" lang="en">English only</option>
+      <option value="auto">อัตโนมัติ · สลับไทยและอังกฤษ</option>
+    </select>
     <label for="passcode">รหัสผ่าน</label>
     <input id="passcode" type="password" autocomplete="current-password" enterkeyhint="go">
     <div class="actions">
@@ -66,6 +73,7 @@ export function callPageHtml(): string {
     const status = document.getElementById("status");
     const callBtn = document.getElementById("call");
     const hangBtn = document.getElementById("hangup");
+    const language = document.getElementById("language");
     const passInput = document.getElementById("passcode");
     let device = null;
     let active = null;
@@ -73,6 +81,7 @@ export function callPageHtml(): string {
     function say(text) { status.textContent = text; }
 
     function idle() {
+      language.disabled = false;
       callBtn.disabled = false;
       hangBtn.disabled = true;
     }
@@ -90,6 +99,7 @@ export function callPageHtml(): string {
         say("ใส่รหัสก่อนนะ");
         return;
       }
+      language.disabled = true;
       callBtn.disabled = true;
       say("กำลังขออนุญาตใช้ไมค์");
       try {
@@ -138,7 +148,7 @@ export function callPageHtml(): string {
         if (device) device.destroy();
         device = new Twilio.Device(token, { edge: "singapore", logLevel: "error" });
         device.on("error", () => say("สายมีปัญหา ลองโทรใหม่นะ"));
-        active = await device.connect();
+        active = await device.connect({ params: { YaiLanguage: language.value } });
         active.on("accept", () => {
           say("กำลังคุยกับยาย");
           hangBtn.disabled = false;

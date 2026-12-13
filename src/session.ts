@@ -1,4 +1,4 @@
-import type { CallerLanguage } from "./language.js";
+import type { CallerLanguage, LanguageMode } from "./language.js";
 import type { ChatMessage } from "./llm.js";
 
 export type ChatTurn = {
@@ -18,7 +18,7 @@ export class Session {
   relayLanguage = "multi";
   private playbackOpen = false;
 
-  constructor(language: CallerLanguage, greeting: string) {
+  constructor(language: CallerLanguage, greeting: string, readonly mode: LanguageMode = "auto") {
     this.language = language;
     const text = greeting.trim();
     if (text) {

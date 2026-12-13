@@ -1,10 +1,11 @@
 import type { WebSocket } from "ws";
 import type { Config } from "./config.js";
-import { bcp47, detectCallerLanguage } from "./language.js";
+import { bcp47, callLanguage, detectCallerLanguage } from "./language.js";
 import { isAbortError, type LlmClient } from "./llm.js";
 import { LatencyTracker, roundMs } from "./latency.js";
 import { fallbackLines } from "./models.js";
-import { fallbackLine, goodbyeLine, HINTS, silenceNudge, systemPrompt } from "./persona.js";
+import { busyLine, fallbackLine, goodbyeLine, HINTS, silenceNudge, systemPrompt } from "./persona.js";
+import { ReplyLanguage } from "./replyLanguage.js";
 import { maskCaller } from "./rateLimit.js";
 import { speakerEvent, SpeakerTiming } from "./speakerTiming.js";
 import { Session } from "./session.js";
@@ -145,44 +146,32 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
     const sessionId = message.sessionId || message.callSid || `local-${Date.now()}`;
     const callSid = message.callSid || sessionId;
     const reserved = message.customParameters?.rateReserved === "1";
-    if (message.connectionType === "reconnect" && deps.calls.has(sessionId)) {
-      const allowed = deps.onAdopt(callSid, message.from, reserved);
-      if (!allowed) {
-        deps.log(`[yai] rejected reconnect from=${maskCaller(message.from)} reason=rate-limit`);
-        send({
-          type: "text",
-          token: "Yai is busy right now, look-oei. Call again in a little while.",
-          last: true,
-          lang: "en-US",
-        });
-        send({ type: "end", handoffData: JSON.stringify({ reason: "rate-limit" }) });
-        ws.close();
-        return;
-      }
-      call = deps.calls.get(sessionId);
+    const previous = message.connectionType === "reconnect" ? deps.calls.get(sessionId) : undefined;
+    const params = message.customParameters;
+    const profile = callLanguage(message.from, params?.YaiLanguage);
+    // Use the sanitized TwiML selection even if the setup omits the browser identity.
+    const mode = params?.YaiLanguage === "th" || params?.YaiLanguage === "en" ? params.YaiLanguage : "auto";
+    const initial = mode !== "auto" ? mode
+      : params?.YaiInitial === "th" || params?.YaiInitial === "en" ? params.YaiInitial : profile.initial;
+    if (!deps.onAdopt(callSid, message.from, reserved)) {
+      const lang = previous?.session.language ?? initial;
+      deps.log(`[yai] rejected ${previous ? "reconnect" : "websocket"} from=${maskCaller(message.from)} reason=rate-limit`);
+      send({ type: "text", token: busyLine(lang), last: true, lang: bcp47(lang) });
+      send({ type: "end", handoffData: JSON.stringify({ reason: "rate-limit" }) });
+      ws.close();
+      return;
+    }
+    if (previous) {
+      call = previous;
       deps.log(`[yai] reconnect session=${sessionId} from=${maskCaller(message.from)}`);
     } else {
-      const allowed = deps.onAdopt(callSid, message.from, reserved);
-      if (!allowed) {
-        deps.log(`[yai] rejected websocket from=${maskCaller(message.from)} reason=rate-limit`);
-        send({
-          type: "text",
-          token: "Yai is busy right now, look-oei. Call again in a little while.",
-          last: true,
-          lang: "en-US",
-        });
-        send({ type: "end", handoffData: JSON.stringify({ reason: "rate-limit" }) });
-        ws.close();
-        return;
-      }
       call = {
-        session: new Session("th", deps.config.welcomeGreeting),
+        session: new Session(initial, deps.config.welcomeGreeting[initial], mode),
         caller: message.from ?? "anonymous",
         callSid,
       };
-      if (!deps.config.multilingualStt && (message.from ?? "").toLowerCase().startsWith("client:")) {
-        call.session.language = "th";
-        call.session.relayLanguage = "th-TH";
+      if (mode !== "auto" || (!deps.config.multilingualStt && profile.owner)) {
+        call.session.relayLanguage = bcp47(initial);
       }
       deps.calls.set(sessionId, call);
       deps.log(`[yai] setup session=${sessionId} from=${maskCaller(message.from)}`);
@@ -213,7 +202,10 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
     stopSilence();
     nudged = false;
 
-    const detected = detectCallerLanguage(text, message.lang, call.session.language);
+    const { mode, language, history } = call.session;
+    const detected = mode === "auto"
+      ? detectCallerLanguage(text, message.lang, language, !history.some(turn => turn.role === "user"))
+      : mode;
     call.session.language = detected;
     const target = bcp47(detected);
     if (target !== call.session.relayLanguage) {
@@ -252,17 +244,28 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
     const armDeadline = () => setTimeout(() => idle.abort(), deps.config.modelIdleTimeoutMs);
     let deadline = armDeadline();
     try {
+      const filter = new ReplyLanguage(detected);
+      const forward = (text: string): void => {
+        if (!text) return;
+        full += text;
+        speak(text, false);
+      };
       const messages = call.session.messagesForModel(systemPrompt(detected));
       for await (const chunk of deps.llm.stream(messages, signal)) {
         signal.throwIfAborted();
         clearTimeout(deadline);
         deadline = armDeadline();
         if (llmFirst === undefined) llmFirst = performance.now();
-        full += chunk;
-        speak(chunk, false);
+        forward(filter.push(chunk));
       }
       signal.throwIfAborted();
-      if (!full.trim()) {
+      forward(filter.push("", true));
+      if (filter.filtered) deps.log(`[yai] filtered reply language lang=${detected} fallback=${!full.trim()}`);
+      if (!full.trim() && filter.filtered) {
+        const line = fallbackLine(detected);
+        speak(line, true);
+        call.session.commitAssistant(line);
+      } else if (!full.trim()) {
         const summary = deps.tracker.recordEmpty();
         deps.log(
           `[yai] ERROR empty reply from ${deps.config.nvidiaModel}. No speakable text. failed=${summary.failures} empty=${summary.empties}`,

@@ -1,31 +1,51 @@
+import { isClientCaller } from "./rateLimit.js";
+
 export type CallerLanguage = "th" | "en";
+export type LanguageMode = CallerLanguage | "auto";
 
 export function bcp47(lang: CallerLanguage): "th-TH" | "en-US" {
   return lang === "th" ? "th-TH" : "en-US";
 }
 
-/**
- * Decide the caller's language for this turn.
- * Thai script wins, then a clearly Latin sentence, then Conversation Relay's
- * `lang` hint. A short "ค่ะ" or a number does not flip the language.
- */
+export type CallLanguage = { mode: LanguageMode; initial: CallerLanguage; owner: boolean };
+
+/** Only the browser can pick a fixed language. Phone calls always allow switching. */
+export function callLanguage(from?: string, requested?: string): CallLanguage {
+  const owner = isClientCaller(from);
+  const mode = owner && (requested === "th" || requested === "en") ? requested : "auto";
+  const initial = mode === "auto" ? (owner || from?.startsWith("+66") ? "th" : "en") : mode;
+  return { mode, initial, owner };
+}
+
+function requestedLanguage(text: string): CallerLanguage | undefined {
+  // Match a request, not a mention like "I'm studying English" or "ไม่ต้องพูดอังกฤษ".
+  const en = text.match(/^(?:yai[, ]+)?(?:please )?(?:(?:can (?:you|we) |could you )?(?:speak|talk|reply|switch|answer) (?:to |in )?)?(thai|english)(?:[, ]+please)?[.?!]*$/i);
+  if (en) return en[1].toLowerCase() === "thai" ? "th" : "en";
+  const th = text.replace(/\s+/g, "").match(/^(?:ยาย)?(?:ช่วย|ขอ|ลอง)?(?:พูด|คุย|ตอบ|เปลี่ยน|สลับ)(?:เป็น|มาใช้|มา|ด้วย)?(?:ภาษา)?(อังกฤษ|ไทย)(?:หน่อย|ได้ไหม|ได้มั้ย|นะ|ค่ะ|ครับ|จ้ะ|สิ|จ้า|ที)*[.?!]*$/);
+  if (th) return th[1] === "ไทย" ? "th" : "en";
+}
+
+/** A recognizer hint, a name, or a pause alone is never a language request. */
 export function detectCallerLanguage(
   transcript: string,
   langHint: string | undefined,
   current: CallerLanguage,
+  firstTurn = false,
 ): CallerLanguage {
   const text = transcript.trim();
-  const thaiChars = text.match(/[\u0E00-\u0E7F]/g)?.length ?? 0;
-  const latinLetters = text.match(/[A-Za-z]/g)?.length ?? 0;
+  const request = requestedLanguage(text);
+  if (request) return request;
 
-  if (thaiChars > 0 && latinLetters < 8) return "th";
-  if (thaiChars > 0 && latinLetters >= 8) {
-    return thaiChars >= latinLetters ? "th" : "en";
+  const thai = text.match(/[ก-ฮ]/g)?.length ?? 0;
+  const words = text.toLowerCase().match(/[a-z]+(?:['’][a-z]+)*/g) ?? [];
+  if (/^(?:ok(?:ay)?|yes|no|yeah|thanks|thank you|no thanks|yes please|uh|um|อือ|อืม|อ่า|เออ|โอเค|อ๋อ|ค่ะ|คะ|ครับ)[.!?,… ]*$/i.test(text)) {
+    return current;
   }
-  if (latinLetters >= 2) return "en";
-
-  const hint = (langHint ?? "").toLowerCase();
-  if (hint.startsWith("th")) return "th";
-  if (hint.startsWith("en")) return "en";
+  if (firstTurn && /^(?:hello|hi|hey)(?:[, ]+(?:yai|grandma))?[.!? ]*$/i.test(text)) return "en";
+  if (thai && words.length <= 2) return "th";
+  const hasEnglishCue = /\b(?:i|we|you|he|she|it|my|the|is|are|what|why|where|how|when|can|could|tell|please|thank|need|help)\b/i.test(text);
+  if (thai) return hasEnglishCue && words.length >= 4 && thai <= 4 ? "en" : "th";
+  if (words.length >= 2 && hasEnglishCue) return "en";
+  if (words.length >= 4 || (firstTurn && words.length >= 2 && langHint?.startsWith("en"))) return "en";
   return current;
 }
