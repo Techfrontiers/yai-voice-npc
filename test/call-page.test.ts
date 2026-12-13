@@ -139,15 +139,15 @@ test("too many wrong passcodes lock the token endpoint", async () => {
   }
 });
 
-test("a browser call uses the same relay, Thai first, and its own rate bucket", async () => {
+test("browser and phone start with multilingual recognition and separate rate buckets", async () => {
   const app = await start(callConfig({ MAX_CONCURRENT_PER_NUMBER: "1" }));
   try {
     const port = portOf(app);
     const owner = await postVoice(port, "CA-owner", "client:owner");
     assert.equal(owner.status, 200);
     assert.match(owner.body, /<ConversationRelay/);
-    assert.match(owner.body, /transcriptionLanguage="th-TH"/);
-    assert.match(owner.body, /ttsLanguage="th-TH"/);
+    assert.match(owner.body, /transcriptionLanguage="multi"/);
+    assert.match(owner.body, /ttsLanguage="multi"/);
 
     const second = await postVoice(port, "CA-owner-2", "client:owner");
     assert.match(second.body, /<Hangup\/>/);

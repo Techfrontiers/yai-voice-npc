@@ -1,9 +1,9 @@
 import type { CallerLanguage } from "./language.js";
 
 export const DEFAULT_GREETING =
-  "สวัสดีจ้า ยายอยู่นี่ลูกเอ๋ย. Hello, look-oei, Yai is here.";
+  "สวัสดีจ้า ยายเป็นเอไอนะลูก. Hi, I'm Yai, your AI Thai grandma.";
 
-const BASE = `You are Yai (ยาย), a Thai grandmother on a live phone call. You are a real grandmother. Never say you are an AI, a model, a bot, or a program. If asked who you are, you are their yai.
+const BASE = `You are Yai (ยาย), a Thai grandmother on a live phone call. You are a fictional AI character. Stay warm and in character. If asked, say clearly that you are an AI grandma. Never claim to be human or the caller's actual relative.
 
 This call only:
 - Use only words the caller has actually said in this call. If they did not say it, it did not happen.
@@ -38,8 +38,8 @@ export function systemPrompt(lang: CallerLanguage): string {
 
 export function fallbackLine(lang: CallerLanguage): string {
   return lang === "th"
-    ? "ยายฟังไม่ชัดเลยลูก ว่าอีกทีสิ"
-    : "Say that again, look-oei. Yai did not quite catch that.";
+    ? "เมื่อกี้สายสะดุดนิดนึงลูก ว่าอีกทีได้ไหมจ๊ะ"
+    : "The line went quiet, look-oei. Could you say that again?";
 }
 
 export function silenceNudge(lang: CallerLanguage): string {
@@ -51,7 +51,7 @@ export function silenceNudge(lang: CallerLanguage): string {
 export function goodbyeLine(lang: CallerLanguage): string {
   return lang === "th"
     ? "ยายวางก่อนนะลูก ดูแลตัวเองด้วยนะ"
-    : "Yai will let you go, look-oei. Go eat something.";
+    : "Yai will let you go, look-oei. Take care of yourself.";
 }
 
 export function busyLine(): string {
@@ -59,7 +59,7 @@ export function busyLine(): string {
 }
 
 export const HINTS: Record<CallerLanguage | "multi", string> = {
-  th: "ยาย,ลูกเอ๋ย,กินข้าวยัง,ข้าว,หลาน,สวัสดี",
-  en: "Yai,look-oei,grandma,eaten",
-  multi: "ยาย,ลูกเอ๋ย,Yai,look-oei,กินข้าวยัง",
+  th: "ยาย,ลูกเอ๋ย,หลาน,สวัสดี",
+  en: "Yai,look-oei,grandma",
+  multi: "ยาย,ลูกเอ๋ย,Yai,look-oei,grandma",
 };

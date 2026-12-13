@@ -18,18 +18,33 @@ export type LatencySummary = {
 };
 
 export class LatencyTracker {
-  private readonly firstSpoken: number[] = [];
-  private readonly llmFirst: number[] = [];
-  private readonly totals: number[] = [];
+  private count = 0;
+  private sentSum = 0;
+  private llmSum = 0;
+  private totalSum = 0;
+  private readonly gaps: number[] = [];
+
+  recordGap(ms: number): void {
+    this.gaps.push(ms);
+    if (this.gaps.length > 100) this.gaps.shift();
+  }
+
+  gapSummary() {
+    const sorted = [...this.gaps].sort((a, b) => a - b);
+    const n = sorted.length;
+    const percentile = (q: number) => n ? roundMs(sorted[Math.ceil(n * q) - 1]) : null;
+    return { samples: n, p50Ms: percentile(0.5), p95Ms: percentile(0.95) };
+  }
   failures = 0;
   empties = 0;
   private warned = false;
   private brokenWarned = false;
 
   record(turn: TurnTiming): LatencySummary {
-    this.firstSpoken.push(turn.firstSpokenMs);
-    this.llmFirst.push(turn.llmFirstTokenMs);
-    this.totals.push(turn.totalMs);
+    this.count++;
+    this.sentSum += turn.firstSpokenMs;
+    this.llmSum += turn.llmFirstTokenMs;
+    this.totalSum += turn.totalMs;
     return this.summary();
   }
 
@@ -46,16 +61,16 @@ export class LatencyTracker {
   }
 
   summary(): LatencySummary {
-    const avgFirstSpokenMs = average(this.firstSpoken);
+    const avgFirstSpokenMs = this.sentSum / (this.count || 1);
     const broken = this.failures + this.empties > 0;
     return {
       avgFirstSpokenMs,
-      avgLlmFirstTokenMs: average(this.llmFirst),
-      avgTotalMs: average(this.totals),
-      n: this.firstSpoken.length,
+      avgLlmFirstTokenMs: this.llmSum / (this.count || 1),
+      avgTotalMs: this.totalSum / (this.count || 1),
+      n: this.count,
       failures: this.failures,
       empties: this.empties,
-      overBudget: this.firstSpoken.length > 0 && avgFirstSpokenMs > BUDGET_MS,
+      overBudget: this.count > 0 && avgFirstSpokenMs > BUDGET_MS,
       broken,
     };
   }
@@ -71,11 +86,6 @@ export class LatencyTracker {
     this.brokenWarned = true;
     return true;
   }
-}
-
-function average(values: number[]): number {
-  if (values.length === 0) return 0;
-  return values.reduce((sum, value) => sum + value, 0) / values.length;
 }
 
 export function roundMs(value: number): number {

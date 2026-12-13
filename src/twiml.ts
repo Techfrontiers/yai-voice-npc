@@ -27,7 +27,7 @@ export function conversationRelayTwiml(config: Config, options?: { owner?: boole
   const voice = voiceAttribute(config.elevenLabsVoiceId, config.elevenLabsVoiceSettings);
   const url = config.publicWsUrl || `wss://localhost:${config.port}/ws`;
   const v = escapeXml(voice);
-  const owner = options?.owner === true;
+  const owner = !config.multilingualStt && options?.owner === true;
   const listen = owner ? "th-TH" : "multi";
   const speechModel = owner ? config.sttModelTh : config.sttModelMulti;
   const hints = owner ? HINTS.th : HINTS.multi;
@@ -50,7 +50,7 @@ export function conversationRelayTwiml(config: Config, options?: { owner?: boole
       echoPromptFiltering="true"
       applicationReconnect="true"
       elevenlabsTextNormalization="off"
-      speechTimeout="1000"
+      events="speaker-events"${config.speechTimeoutMs === null ? "" : ` speechTimeout="${config.speechTimeoutMs}"`}
       hints="${escapeXml(hints)}">
       <Language code="th-TH" ttsProvider="ElevenLabs" voice="${v}" transcriptionProvider="Deepgram" speechModel="${escapeXml(config.sttModelTh)}"/>
       <Language code="en-US" ttsProvider="ElevenLabs" voice="${v}" transcriptionProvider="Deepgram" speechModel="${escapeXml(config.sttModelEn)}"/>

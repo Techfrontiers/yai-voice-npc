@@ -6,22 +6,24 @@ submit, leave this build running and do not deploy behavior changes. Judges
 call a US number; your Twilio balance pays for the call, so the caller is not
 billed by us. Keep auto-recharge off.
 
-The $25 Twilio balance is a permanent balance. It does not expire. The promo
-code itself had a redeem-by date; the redeemed credit does not.
+Check remaining credits and applicable expiry in the Twilio Console. Keep the
+number reachable through 17 February 2027 at 08:00 in Bangkok.
 
 ## NexNodo (systemd + nginx)
 
 The box is already prepared. Code lives at `/opt/yai-voice-npc`. nginx
 serves `https://yai.sydear.space` and proxies to `127.0.0.1:28100`, including
-WebSocket upgrades. A placeholder in `server/` is what systemd runs today.
-These steps replace that process with this app. Do this after this branch is
-on `main`. Node v24 is installed. Docker is not required.
+WebSocket upgrades. Node v24 is installed. Docker is optional.
+Before updating a live checkout, compare its revision and working tree to
+the release. Reconcile any local edits first. Keep the working service and
+its private configuration intact while testing a release elsewhere.
+The following commands are for a clean checkout.
 
 ```bash
 cd /opt/yai-voice-npc
 git fetch origin
 git checkout main
-git pull origin main
+git pull --ff-only origin main
 npm ci --include=dev
 npm run build
 ```
@@ -46,9 +48,9 @@ page below needs it.
 `HOST=127.0.0.1` keeps the process off the public interface. nginx is the
 only client. Leave `HOST` at `0.0.0.0` only for Docker.
 
-Replace the placeholder unit. If the current unit has a `User=` line, keep
-that line so the process can still read `.env`. Otherwise this file is the
-whole unit. It is also in `deploy/yai-voice-npc.service`.
+For a new installation, use a dedicated service user with access to the
+private environment file. Preserve the existing unit on a running installation.
+The template is in `deploy/yai-voice-npc.service`.
 
 ```ini
 [Unit]
@@ -156,15 +158,15 @@ header cannot open a new lockout bucket.
 
 ## 1. What has to be in `.env`
 
-Copy the example and fill it in on the server. Do not commit `.env`.
+On a new installation only, create a private environment file. Keep it out of Git.
 
 ```bash
-cp .env.example .env
+test -e .env || install -m 600 .env.example .env
 ```
 
 Required:
 
-- `NVIDIA_API_KEY` — free key from https://build.nvidia.com/
+- `NVIDIA_API_KEY` — key for the configured OpenAI-compatible endpoint
 - `TWILIO_AUTH_TOKEN` — Twilio console, Account, API keys & tokens
 - `ELEVENLABS_VOICE_ID` — 20-character ElevenLabs voice id for an older woman.
   See the note in `.env.example`. The server appends `-v4`.
@@ -310,10 +312,9 @@ Spend real calls on the final check and on the judges.
 curl -s https://yai.example.com/health
 ```
 
-You want `"ok": true` and `"model": "nvidia/nemotron-3.5-bolt-e4b"`. `failedTurns` and `emptyTurns` should stay at 0. Then
-place one short call. In the logs you should see `incoming call`, `setup`,
-a `language` line, and a `turn` line with `firstSpoken` and `avgFirstSpoken`.
-
-If `avgFirstSpoken` stays over 2000, change `NVIDIA_MODEL` to a fallback from
-the README and recreate the container. Run `npm run bench` on NexNodo first
-so you are measuring the path the phone will use.
+Confirm `ok` is true, `service` is `yai` and `model` matches the intended
+deployment. Check `failedTurns` and `emptyTurns` after a short test call.
+The [call rehearsal](README.md#rehearse-a-call) exercises language switching,
+interruptions and memory. Compare `avgFirstTextSentMs` and `relayGap`
+before changing models. A healthy HTTP response alone cannot verify
+recognition, speech quality or credentials.
