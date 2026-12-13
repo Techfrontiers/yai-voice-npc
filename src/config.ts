@@ -23,6 +23,7 @@ export type Config = {
   maxConcurrentCalls: number;
   maxConcurrentPerNumber: number;
   maxCallMinutes: number;
+  turnDetection: boolean;
   speechTimeoutMs: number | null;
   modelIdleTimeoutMs: number;
   multilingualStt: boolean;
@@ -63,6 +64,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     maxConcurrentCalls: numFrom(env, "MAX_CONCURRENT_CALLS", 4),
     maxConcurrentPerNumber: numFrom(env, "MAX_CONCURRENT_PER_NUMBER", 1),
     maxCallMinutes: numFrom(env, "MAX_CALL_MINUTES", 10),
+    turnDetection: env.RELAY_TURN_DETECTION !== "false" && env.SPEECH_TIMEOUT_MS !== "provider",
     speechTimeoutMs: env.SPEECH_TIMEOUT_MS === "provider"
       ? null : boundedMs(env, "SPEECH_TIMEOUT_MS", 600, 5000, 600),
     modelIdleTimeoutMs: boundedMs(env, "MODEL_IDLE_TIMEOUT_MS", 1000, 30000, 4500),

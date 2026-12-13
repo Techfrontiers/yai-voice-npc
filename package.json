@@ -15,7 +15,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test test/*.test.ts",
     "simulate": "node --import tsx scripts/simulate-call.ts",
-    "bench": "tsx scripts/bench-models.ts"
+    "bench": "node --import tsx scripts/bench-models.ts"
   },
   "dependencies": {
     "@twilio/voice-sdk": "^2.12.1",

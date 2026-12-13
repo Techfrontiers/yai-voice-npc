@@ -171,6 +171,8 @@ export function createServer(options: ServerOptions): YaiServer {
         emptyTurns: stats.empties,
         speakerEvents: tracker.speakerEvents,
         relayGap: tracker.gapSummary(),
+        modelFirstToken: tracker.modelStartSummary(),
+        turnDetection: config.turnDetection,
         avgFirstTextSentMs: stats.n > 0 ? roundMs(stats.avgFirstSpokenMs) : null,
         // Legacy field, measured before audio playback.
         avgFirstSpokenMs: stats.n > 0 ? roundMs(stats.avgFirstSpokenMs) : null,

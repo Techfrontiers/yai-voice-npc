@@ -35,3 +35,13 @@ test("timeout tuning is reversible and invalid values never reach Relay", () => 
   assert.match(xml("600"), /transcriptionLanguage="multi"/);
   assert.equal(loadConfig({ MODEL_IDLE_TIMEOUT_MS: "-1" }).modelIdleTimeoutMs, 4500);
 });
+
+test("turn detection keeps a valid silence margin, is reversible, and Relay returns to Hangup", () => {
+  const xml = conversationRelayTwiml(loadConfig({}));
+  assert.match(xml, /turnDetection="true" turnMinSilence="250"/);
+  assert.match(xml, /speechTimeout="600"/);
+  assert.match(xml, /<\/Connect>\s*<Hangup\/>/);
+  for (const env of [{ SPEECH_TIMEOUT_MS: "provider" }, { RELAY_TURN_DETECTION: "false" }]) {
+    assert.doesNotMatch(conversationRelayTwiml(loadConfig(env)), /turnDetection|turnMinSilence/);
+  }
+});
