@@ -61,7 +61,7 @@ export function callPageHtml(): string {
     </div>
     <div id="status" role="status"></div>
   </main>
-  <script src="https://cdn.jsdelivr.net/npm/@twilio/voice-sdk@2.12.1/dist/twilio.min.js"></script>
+  <script src="/call/voice.js"></script>
   <script>
     const status = document.getElementById("status");
     const callBtn = document.getElementById("call");

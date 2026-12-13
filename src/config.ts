@@ -31,6 +31,7 @@ export type Config = {
   twilioApiKeySecret: string;
   twilioTwimlAppSid: string;
   callTokenTtlSeconds: number;
+  trustProxy: boolean;
 };
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -64,6 +65,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     twilioApiKeySecret: strFrom(env, "TWILIO_API_KEY_SECRET"),
     twilioTwimlAppSid: strFrom(env, "TWILIO_TWIML_APP_SID"),
     callTokenTtlSeconds: numFrom(env, "CALL_TOKEN_TTL_SECONDS", 600),
+    trustProxy: strFrom(env, "TRUST_PROXY") === "true",
   };
 }
 

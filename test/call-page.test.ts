@@ -22,6 +22,8 @@ test("/call is 404 until the passcode and Twilio app are configured", async () =
     const port = portOf(app);
     const page = await fetch(`http://127.0.0.1:${port}/call`);
     assert.equal(page.status, 404);
+    const sdk = await fetch(`http://127.0.0.1:${port}/call/voice.js`);
+    assert.equal(sdk.status, 404);
     const token = await fetch(`http://127.0.0.1:${port}/call/token`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -45,6 +47,8 @@ test("a wrong passcode is refused and a right one returns a Voice token", async 
     const html = await page.text();
     assert.match(html, /โทรหายาย/);
     assert.match(html, /วางสาย/);
+    assert.match(html, /\/call\/voice\.js/);
+    assert.equal(html.includes("sdk.twilio.com"), false);
     assert.equal(html.includes(SECRET), false);
     assert.equal(html.includes(PASS), false);
 
@@ -54,6 +58,12 @@ test("a wrong passcode is refused and a right one returns a Voice token", async 
     assert.match(wrongBody, /wrong-passcode/);
     assert.equal(wrongBody.includes(PASS), false);
     assert.equal(wrongBody.includes(SECRET), false);
+
+    const sdk = await fetch(`http://127.0.0.1:${port}/call/voice.js`);
+    assert.equal(sdk.status, 200);
+    assert.match(sdk.headers.get("content-type") ?? "", /javascript/);
+    const sdkBody = await sdk.text();
+    assert.match(sdkBody, /Twilio\.Device/);
 
     const ok = await postToken(port, PASS);
     assert.equal(ok.status, 200);
@@ -72,6 +82,42 @@ test("a wrong passcode is refused and a right one returns a Voice token", async 
   }
 });
 
+test("TRUST_PROXY separates clients using the proxy's X-Real-IP", async () => {
+  const app = await start(callConfig({ TRUST_PROXY: "true" }));
+  try {
+    const port = portOf(app);
+    for (let i = 0; i < 5; i += 1) {
+      const response = await fetch(`http://127.0.0.1:${port}/call/token`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Real-IP": "203.0.113.5" },
+        body: JSON.stringify({ passcode: "wrong" }),
+      });
+      assert.equal(response.status, 401);
+    }
+    const other = await fetch(`http://127.0.0.1:${port}/call/token`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Real-IP": "203.0.113.9" },
+      body: JSON.stringify({ passcode: PASS }),
+    });
+    assert.equal(other.status, 200);
+  } finally {
+    await app.close();
+  }
+});
+
+test("a trusted proxy without a valid X-Real-IP falls back to the socket address", async (t) => {
+  const app = await start(callConfig({ TRUST_PROXY: "true" }));
+  t.after(() => app.close());
+  const port = portOf(app);
+  for (let i = 0; i < 5; i++) assert.equal((await postToken(port, "wrong")).status, 401);
+  const res = await fetch(`http://127.0.0.1:${port}/call/token`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Real-IP": "unknown", "X-Forwarded-For": "203.0.113.1" },
+    body: JSON.stringify({ passcode: PASS }),
+  });
+  assert.equal(res.status, 429);
+});
+
 test("too many wrong passcodes lock the token endpoint", async () => {
   const app = await start(callConfig());
   try {
@@ -82,6 +128,12 @@ test("too many wrong passcodes lock the token endpoint", async () => {
     }
     const locked = await postToken(port, PASS);
     assert.equal(locked.status, 429);
+    const spoofed = await fetch(`http://127.0.0.1:${port}/call/token`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Real-IP": "203.0.113.8" },
+      body: JSON.stringify({ passcode: PASS }),
+    });
+    assert.equal(spoofed.status, 429);
   } finally {
     await app.close();
   }
