@@ -370,7 +370,9 @@ test("Relay gap events bypass a busy stream, exclude greetings and count each tu
   const inbox = new Inbox(ws);
   wsSend(ws, setup("VX-measure"));
   const info = (name: string, value: boolean) => wsSend(ws, { type: "info", name, value });
-  info("agentSpeaking", true);
+  wsSend(ws, { type: "info", name: "clientSpeaking", value: { unexpected: "private" } });
+  wsSend(ws, { type: "debug", name: "private", value: "private" });
+  wsSend(ws, { type: "agentSpeaking", value: "on" });
   info("agentSpeaking", false);
   info("clientSpeaking", true);
   info("clientSpeaking", false);
@@ -383,6 +385,10 @@ test("Relay gap events bypass a busy stream, exclude greetings and count each tu
   await inbox.until(() => inbox.texts().some(s => s.includes("again")));
   const health = await (await fetch(`http://127.0.0.1:${port}/health`)).json();
   assert.equal(health.relayGap.samples, 1);
+  assert.deepEqual(health.speakerEvents, {
+    clientStart: 1, clientStop: 1, agentStart: 3, agentStop: 1, unparsed: 1, other: 1,
+  });
+  assert.doesNotMatch(JSON.stringify(health), /private/);
   assert.ok(Number.isFinite(health.relayGap.p50Ms));
   assert.equal(logs.filter(line => line.includes("gapMs=")).length, 1);
   assert.ok(!logs.join("").includes("private"));
@@ -432,3 +438,63 @@ test("follow mode switches the recognizer and TTS together for browser calls", a
   assert.equal(language?.transcriptionLanguage, "en-US");
   ws.close();
 });
+
+async function dial(port: number, from: string, callSid: string) {
+  const response = await fetch(`http://127.0.0.1:${port}/voice`, {
+    method: "POST", body: new URLSearchParams({ From: from, CallSid: callSid }),
+  });
+  assert.equal(response.status, 200);
+  return response.text();
+}
+
+async function finishSocket(ws: WebSocket) {
+  await new Promise<void>((resolve) => {
+    ws.once("close", () => resolve());
+    ws.close();
+  });
+}
+
+for (const from of ["client:owner", "+15550102030"]) {
+  test(`immediate ${from.startsWith("client:") ? "browser" : "phone"} redial gets fresh memory and still spends an hourly slot`, async (t) => {
+    const llm = new ScriptedLlm();
+    const { port, close, logs } = await listen(llm, {
+      graceMs: 15_000, perNumber: "1", config: { maxCallsPerNumberPerHour: 2, maxConcurrentCalls: 1 },
+    });
+    t.after(close);
+    assert.match(await dial(port, from, "CA-A"), /ConversationRelay/);
+    // A reserved call still waiting for setup cannot be displaced.
+    assert.match(await dial(port, from, "CA-pending"), /Hangup/);
+    const states = async () => (await (await fetch(`http://127.0.0.1:${port}/health`)).json()).callStates;
+    assert.deepEqual(await states(), { connected: 0, pending: 1, reconnecting: 0 });
+    const first = await openSocket(port);
+    const inbox = new Inbox(first);
+    wsSend(first, setup("VX-A", { from, callSid: "CA-A" }));
+    wsSend(first, { type: "prompt", voicePrompt: "My name is Mali", last: true });
+    await inbox.until(() => inbox.texts().some(text => text.includes("Mali")));
+    assert.match(await dial(port, from, "CA-overlap"), /Hangup/);
+    assert.deepEqual(await states(), { connected: 1, pending: 0, reconnecting: 0 });
+    await finishSocket(first);
+    assert.deepEqual(await states(), { connected: 0, pending: 0, reconnecting: 1 });
+
+    assert.match(await dial(port, from, "CA-B"), /ConversationRelay/);
+    assert.match(await dial(port, from, "CA-B"), /ConversationRelay/);
+    const second = await openSocket(port);
+    const again = new Inbox(second);
+    wsSend(second, setup("VX-B", { from, callSid: "CA-B" }));
+    wsSend(second, { type: "prompt", voicePrompt: "What is my name?", last: true });
+    await again.until(() => again.texts().some(text => text.includes("name")));
+    assert.doesNotMatch(JSON.stringify(llm.calls.at(-1)), /Mali/);
+    await finishSocket(second);
+    assert.match(await dial(port, from, "CA-C"), /Hangup/);
+    assert.ok(logs.some(line => line.includes("too many times this hour")));
+
+    // Refusing a new call must leave a genuine same-session reconnect intact.
+    const reconnect = await openSocket(port);
+    const restored = new Inbox(reconnect);
+    wsSend(reconnect, setup("VX-B", { from, callSid: "CA-B", connectionType: "reconnect" }));
+    wsSend(reconnect, { type: "prompt", voicePrompt: "Continue", last: true });
+    await restored.until(() => restored.texts().some(text => text.includes("Continue")));
+    assert.match(JSON.stringify(llm.calls.at(-1)), /What is my name/);
+    await finishSocket(reconnect);
+  });
+}

@@ -13,7 +13,7 @@ Built for the [Twilio Voice AI Hackathon](https://twilio.devpost.com/), Track 2,
 3. Yai replies in the caller's language. By default, recognition stays multilingual while the voice switches between Thai and English. The app streams text from an OpenAI-compatible chat endpoint to ElevenLabs through Relay.
 4. An interruption cancels the stream and trims the conversation to what Relay reports was heard. A stalled model gets a short recovery line. A brief reconnect can resume the same session.
 
-The server handles text and keeps session history in memory. It allows a 15-second reconnect window after socket closure. Interrupt logs contain the length of the played text. They omit its contents. Service providers process call data under their own policies. Use fictional details during testing.
+The server handles text and keeps session history in memory. A dropped relay can reconnect for 15 seconds. With the default one-call limit, a new call from the same identified caller can take over a disconnected reservation immediately. It starts fresh and counts against the hourly limit. Interrupt logs contain the length of the played text. They omit its contents. Service providers process call data under their own policies. Use fictional details during testing.
 
 ## Run and verify locally
 
@@ -67,6 +67,8 @@ For real audio tests, try the following on the owner's browser page and again fr
 `SPEECH_TIMEOUT_MS` defaults to 600. Set it to 1000 for the previous delay or `provider` to omit the attribute. `RELAY_STT_MODE=follow` restores the old browser Thai-first and per-turn recognition settings. `MODEL_IDLE_TIMEOUT_MS` defaults to 4500 and resets when the model streams speakable text. Restart after changing settings.
 
 - `/health` reports `avgFirstTextSentMs` for the app's first outgoing text. The legacy `avgFirstSpokenMs` field is an alias.
+- `activeCalls` includes every reserved slot. `callStates` separates connected calls, pending setups and disconnected calls awaiting reconnect.
+- `speakerEvents` counts recognized caller and agent start/stop events. `unparsed` counts unknown values for recognized speaker events, and `other` counts other info/debug frames. A zero count can help diagnose missing gap samples. No raw event contents are exposed.
 - `relayGap` shows p50 and p95 for up to 100 recent complete pairs of caller-stop and agent-start events measured at the server. Percentiles are null until a sample arrives. Check the event format on a real call if the sample count remains zero.
 - The `[yai] relay` log splits each gap into time before the prompt, app time to first text and time until the playback event. Network delays influence these estimates. Only listening at the handset captures the full experience.
 

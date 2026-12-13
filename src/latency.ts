@@ -1,3 +1,4 @@
+import type { SpeakerEvent } from "./speakerTiming.js";
 import { BUDGET_MS } from "./models.js";
 
 export type TurnTiming = {
@@ -23,6 +24,9 @@ export class LatencyTracker {
   private llmSum = 0;
   private totalSum = 0;
   private readonly gaps: number[] = [];
+  readonly speakerEvents: Record<SpeakerEvent, number> = {
+    clientStart: 0, clientStop: 0, agentStart: 0, agentStop: 0, unparsed: 0, other: 0,
+  };
 
   recordGap(ms: number): void {
     this.gaps.push(ms);

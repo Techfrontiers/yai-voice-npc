@@ -33,6 +33,7 @@ export type YaiServer = {
 type Slot = {
   caller: string;
   sockets: number;
+  reconnecting: boolean;
   timer?: ReturnType<typeof setTimeout>;
 };
 
@@ -56,8 +57,9 @@ export function createServer(options: ServerOptions): YaiServer {
   const sockets = new Set<WebSocket>();
   const passcodes = new PasscodeGuard();
 
-  const forgetSlot = (callSid: string, slot: Slot): void => {
-    limiter.release(slot.caller);
+  const forgetSlot = (callSid: string, slot: Slot, transfer = false): void => {
+    if (slot.timer) clearTimeout(slot.timer);
+    if (!transfer) limiter.release(slot.caller);
     slots.delete(callSid);
     for (const [sessionId, call] of calls) {
       if (call.callSid === callSid) calls.delete(sessionId);
@@ -65,7 +67,7 @@ export function createServer(options: ServerOptions): YaiServer {
   };
 
   const holdSlot = (callSid: string, caller: string): void => {
-    const slot: Slot = { caller, sockets: 0 };
+    const slot: Slot = { caller, sockets: 0, reconnecting: false };
     slot.timer = setTimeout(() => {
       if (slot.sockets === 0 && slots.get(callSid) === slot) forgetSlot(callSid, slot);
     }, RESERVATION_MS);
@@ -119,6 +121,7 @@ export function createServer(options: ServerOptions): YaiServer {
     if (existing) {
       if (existing.timer) clearTimeout(existing.timer);
       existing.timer = undefined;
+      existing.reconnecting = false;
       existing.sockets += 1;
       return true;
     }
@@ -128,7 +131,7 @@ export function createServer(options: ServerOptions): YaiServer {
     }
     const decision = limiter.tryAcquire(caller);
     if (!decision.ok) return false;
-    slots.set(callSid, { caller, sockets: 1 });
+    slots.set(callSid, { caller, sockets: 1, reconnecting: false });
     return true;
   }
 
@@ -137,6 +140,7 @@ export function createServer(options: ServerOptions): YaiServer {
     if (!slot) return;
     slot.sockets = Math.max(0, slot.sockets - 1);
     if (slot.sockets > 0) return;
+    slot.reconnecting = true;
     if (slot.timer) clearTimeout(slot.timer);
     slot.timer = setTimeout(() => {
       if (slot.sockets === 0 && slots.get(callSid) === slot) forgetSlot(callSid, slot);
@@ -148,15 +152,23 @@ export function createServer(options: ServerOptions): YaiServer {
     const path = pathname(req.url);
     if (req.method === "GET" && path === "/health") {
       const stats = tracker.summary();
+      const states = { connected: 0, pending: 0, reconnecting: 0 };
+      for (const slot of slots.values()) {
+        if (slot.sockets > 0) states.connected++;
+        else if (slot.reconnecting) states.reconnecting++;
+        else states.pending++;
+      }
       sendJson(res, 200, {
         ok: true,
         service: "yai",
         revision: options.revision ?? null,
         activeCalls: slots.size,
+        callStates: states,
         model: config.nvidiaModel,
         turns: stats.n,
         failedTurns: stats.failures,
         emptyTurns: stats.empties,
+        speakerEvents: tracker.speakerEvents,
         relayGap: tracker.gapSummary(),
         avgFirstTextSentMs: stats.n > 0 ? roundMs(stats.avgFirstSpokenMs) : null,
         // Legacy field, measured before audio playback.
@@ -224,11 +236,20 @@ export function createServer(options: ServerOptions): YaiServer {
       return;
     }
     const caller = callerKey(params.From);
-    const decision = limiter.tryAcquire(caller);
+    // A fresh, distinct webhook can reclaim this caller's disconnected slot.
+    // Never displace a live socket, a pending setup or an anonymous caller.
+    const prior = params.CallSid && caller !== "anonymous" && config.maxConcurrentPerNumber === 1
+      ? [...slots].find(([, slot]) => slot.caller === caller && slot.reconnecting && slot.sockets === 0)
+      : undefined;
+    const decision = prior ? limiter.tryReplaceDisconnected(caller) : limiter.tryAcquire(caller);
     if (!decision.ok) {
       log(`[yai] refused call from=${maskCaller(params.From)} reason=${decision.reason}`);
       sendXml(res, busyTwiml());
       return;
+    }
+    if (prior) {
+      forgetSlot(prior[0], prior[1], true);
+      log("[yai] redial replaced disconnected slot");
     }
     const callSid = params.CallSid || `webhook-${caller}-${Date.now()}`;
     holdSlot(callSid, caller);
