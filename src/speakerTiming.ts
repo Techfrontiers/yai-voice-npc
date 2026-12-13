@@ -1,3 +1,18 @@
+export type SpeakerEvent = "clientStart" | "clientStop" | "agentStart" | "agentStop" | "unparsed" | "other";
+
+export function speakerEvent(name: unknown, value: unknown): SpeakerEvent {
+  if (name !== "clientSpeaking" && name !== "agentSpeaking") return "other";
+  if (value && typeof value === "object" && "speaking" in value) value = value.speaking;
+  if (typeof value === "string") value = value.toLowerCase();
+  if (value === true || value === "true" || value === "on" || value === "start") {
+    return name === "clientSpeaking" ? "clientStart" : "agentStart";
+  }
+  if (value === false || value === "false" || value === "off" || value === "stop") {
+    return name === "clientSpeaking" ? "clientStop" : "agentStop";
+  }
+  return "unparsed";
+}
+
 // Arrival times of Relay events at this WebSocket. The handset's network and
 // speaker delay are outside this measurement. Keep no audio, tokens or IDs.
 export class SpeakerTiming {
@@ -20,13 +35,13 @@ export class SpeakerTiming {
   }
 
   event(name: unknown, value: unknown, at: number) {
-    const on = value === true || value === "true";
-    const off = value === false || value === "false";
-    if (name === "clientSpeaking") {
-      if (on) this.interrupt();
-      if (off && !this.reply) this.stop ??= at;
-    }
-    if (name !== "agentSpeaking" || !on) return;
+    return this.observe(speakerEvent(name, value), at);
+  }
+
+  observe(event: SpeakerEvent, at: number) {
+    if (event === "clientStart") this.interrupt();
+    if (event === "clientStop" && !this.reply) this.stop ??= at;
+    if (event !== "agentStart") return;
     const turn = this.reply;
     this.interrupt();
     if (turn?.sent === undefined || at < turn.sent || at - turn.stop > 30_000) return;

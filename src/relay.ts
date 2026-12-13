@@ -6,7 +6,7 @@ import { LatencyTracker, roundMs } from "./latency.js";
 import { fallbackLines } from "./models.js";
 import { fallbackLine, goodbyeLine, HINTS, silenceNudge, systemPrompt } from "./persona.js";
 import { maskCaller } from "./rateLimit.js";
-import { SpeakerTiming } from "./speakerTiming.js";
+import { speakerEvent, SpeakerTiming } from "./speakerTiming.js";
 import { Session } from "./session.js";
 
 const SILENCE_NUDGE_MS = 30_000;
@@ -334,8 +334,12 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
       return;
     }
     // Process events immediately, even while the model is streaming.
-    if (message.type === "info" || message.type === "debug") {
-      const gap = speakers.event(message.name, message.value, receivedAt);
+    const direct = message.type === "clientSpeaking" || message.type === "agentSpeaking";
+    if (direct || message.type === "info" || message.type === "debug") {
+      // Count only fixed categories. Never persist a provider payload.
+      const event = speakerEvent(direct ? message.type : message.name, message.value);
+      deps.tracker.speakerEvents[event]++;
+      const gap = speakers.observe(event, receivedAt);
       if (gap) {
         deps.tracker.recordGap(gap.gapMs);
         deps.log(

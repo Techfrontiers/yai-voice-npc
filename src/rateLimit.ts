@@ -19,7 +19,6 @@ export class RateLimiter {
   ) {}
 
   tryAcquire(caller: string): AcquireResult {
-    this.prune(caller);
     const active = this.activeByNumber.get(caller) ?? 0;
     if (active >= this.limits.perNumber) {
       return { ok: false, reason: "that number is already on a call" };
@@ -27,14 +26,27 @@ export class RateLimiter {
     if (this.activeGlobal >= this.limits.concurrent) {
       return { ok: false, reason: "too many calls at once" };
     }
+    const decision = this.countNewCall(caller);
+    if (!decision.ok) return decision;
+    this.activeByNumber.set(caller, active + 1);
+    this.activeGlobal += 1;
+    return { ok: true };
+  }
+
+  /** Transfer one existing reservation without resetting its hourly history. */
+  tryReplaceDisconnected(caller: string): AcquireResult {
+    if (!this.activeByNumber.has(caller)) return { ok: false, reason: "no reservation to transfer" };
+    return this.countNewCall(caller);
+  }
+
+  private countNewCall(caller: string): AcquireResult {
+    this.prune(caller);
     const recent = this.callsByNumber.get(caller) ?? [];
     if (recent.length >= this.limits.perHour) {
       return { ok: false, reason: "that number has called too many times this hour" };
     }
     recent.push(this.now());
     this.callsByNumber.set(caller, recent);
-    this.activeByNumber.set(caller, active + 1);
-    this.activeGlobal += 1;
     return { ok: true };
   }
 

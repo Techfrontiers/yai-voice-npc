@@ -56,3 +56,13 @@ test("percentiles use the last 100 complete gaps only", () => {
   for (let i = 1; i <= 110; i++) tracker.recordGap(i);
   assert.deepEqual(tracker.gapSummary(), { samples: 100, p50Ms: 60, p95Ms: 105 });
 });
+
+test("on/off speaker markers pair once and unknown values produce no timing", () => {
+  const clock = new SpeakerTiming();
+  clock.event("clientSpeaking", "off", 200);
+  clock.startPrompt(350);
+  clock.firstText(600);
+  assert.equal(clock.event("agentSpeaking", "unknown", 710), undefined);
+  assert.equal(clock.event("agentSpeaking", { speaking: true }, 800)?.gapMs, 600);
+  assert.equal(clock.event("agentSpeaking", "on", 810), undefined);
+});
