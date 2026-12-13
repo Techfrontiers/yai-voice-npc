@@ -14,7 +14,7 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test test/*.test.ts",
-    "simulate": "tsx scripts/simulate-call.ts",
+    "simulate": "node --import tsx scripts/simulate-call.ts",
     "bench": "tsx scripts/bench-models.ts"
   },
   "dependencies": {

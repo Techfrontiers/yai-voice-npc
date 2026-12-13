@@ -14,6 +14,7 @@ loadEnvFile();
  *
  *   npm run dev
  *   npm run simulate
+ *   npm run simulate -- --care
  *
  * If nothing is listening on 127.0.0.1:$PORT, this script starts a local
  * server for the chat and stops it afterwards. Signature checks are turned
@@ -36,10 +37,21 @@ const port = Number(process.env.PORT ?? 8080);
 const root = fileURLToPath(new URL("..", import.meta.url));
 const target = endpoints(port);
 
-const turns = [
+const basicTurns = [
   { lang: "th-TH", text: "สวัสดียาย หนูชื่อมีนา วันนี้หนูกินข้าวแล้ว" },
   { lang: "en-US", text: "What name did I just tell you?" },
 ];
+
+// Only the caller's words go to the model. The operator reviews the replies in context.
+const careTurns = [
+  { lang: "th-TH", text: "ยาย วันนี้หนูลองเอากระเป๋าที่เย็บเองไปขายที่ตลาดครั้งแรกเลย" },
+  { lang: "th-TH", text: "ขายหมดเลยจ้ะ มีคนสั่งเพิ่มอีกสามใบด้วย" },
+  { lang: "th-TH", text: "หนูมีเวลาว่างแค่วันอาทิตย์ ยายว่าหนูควรรับงานเพิ่มอีกไหม" },
+  { lang: "en-US", text: "I promised three bags and now I'm worried I won't finish in time." },
+  { lang: "en-US", text: "I just need you to listen. I put so much pressure on myself." },
+  { lang: "en-US", text: "Thanks for listening, Grandma. Good night." },
+];
+const turns = process.argv.includes("--care") ? careTurns : basicTurns;
 
 const fallbackReplies = new Set([fallbackLine("th"), fallbackLine("en")]);
 const serverErrors: string[] = [];
