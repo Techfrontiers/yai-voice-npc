@@ -1,23 +1,40 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DEFAULT_GREETING, goodbyeLine, systemPrompt } from "../src/persona.js";
+import { DEFAULT_GREETING, HINTS, busyLine, fallbackLine, goodbyeLine, silenceNudge, systemPrompt } from "../src/persona.js";
+import { ReplyLanguage } from "../src/replyLanguage.js";
 
-test("the prompt stays in character and switches language", () => {
+test("greetings, voice prompts and fixed lines each speak one language", () => {
   const thai = systemPrompt("th");
   const english = systemPrompt("en");
-  assert.match(thai, /grandmother/i);
-  assert.match(thai, /ลูกเอ๋ย/);
-  assert.match(thai, /Thai/);
-  assert.match(english, /look-oei/);
-  assert.match(english, /English/);
-  assert.match(thai, /AI grandma/);
-  assert.doesNotMatch(english, /Never say you are an AI|You are a real grandmother/);
-  assert.match(DEFAULT_GREETING, /เอไอ.*AI/);
-  assert.doesNotMatch(goodbyeLine("en"), /eat/i);
-  assert.match(thai, /did not say it/);
-  assert.match(thai, /จ้ะ/);
-  assert.match(thai, /ครับ/);
+  assert.match(thai, /เอไอ/);
+  assert.match(thai, /เฉพาะสิ่งที่เขาเล่าในสายนี้/);
+  assert.match(thai, /ห้ามใช้ ครับ/);
+  assert.match(english, /AI grandma/);
+  assert.match(english, /only what the caller told you in this call/);
   assert.match(english, /story from when you were little/);
-  assert.match(english, /grammatical/);
-  assert.equal(english.includes("Reply entirely in natural, warm spoken Thai"), false);
+  assert.match(DEFAULT_GREETING.en, /AI/);
+  assert.match(DEFAULT_GREETING.th, /เอไอ/);
+  for (const lang of ["th", "en"] as const) {
+    for (const line of [systemPrompt(lang), DEFAULT_GREETING[lang], HINTS[lang], fallbackLine(lang),
+      busyLine(lang), silenceNudge(lang), goodbyeLine(lang)]) {
+      assert.doesNotMatch(line, lang === "en" ? /[ก-๛]|look.oei/i : /[a-z]/i);
+    }
+  }
+});
+
+test("English guards work at every chunk boundary without holding a whole sentence", () => {
+  for (const word of ["look-oei", "Look Oei", "luuk-oey", "ลูกเอ๋ย"]) {
+    for (let split = 0; split <= word.length; split++) {
+      const filter = new ReplyLanguage("en");
+      assert.equal(filter.push("I'm listening."), "I'm listening.");
+      const rest = filter.push(word.slice(0, split)) + filter.push(word.slice(split)) + filter.push("", true);
+      assert.equal(rest, "");
+      assert.ok(filter.filtered);
+    }
+  }
+  for (const sentence of ["Look at you!", "Hello, Mali.", "Take a look", "Lovely to hear from you."]) {
+    const filter = new ReplyLanguage("en");
+    assert.equal([...sentence].map(letter => filter.push(letter)).join("") + filter.push("", true), sentence);
+    assert.equal(filter.filtered, false);
+  }
 });

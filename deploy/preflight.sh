@@ -10,7 +10,7 @@ else
 fi
 if [[ -r .env ]]; then
   echo "Environment file mode $(stat -c '%a' .env)"
-  if grep -Eq '^[[:space:]]*WELCOME_GREETING=' .env; then echo "Review custom greeting on host"; fi
+  if grep -Eq '^[[:space:]]*WELCOME_GREETING(_TH|_EN)?=' .env; then echo "Review custom greeting on host"; fi
 else
   echo "Environment file missing or not readable by this user"
 fi

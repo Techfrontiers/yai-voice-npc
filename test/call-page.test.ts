@@ -147,7 +147,7 @@ test("browser and phone start with multilingual recognition and separate rate bu
     assert.equal(owner.status, 200);
     assert.match(owner.body, /<ConversationRelay/);
     assert.match(owner.body, /transcriptionLanguage="multi"/);
-    assert.match(owner.body, /ttsLanguage="multi"/);
+    assert.match(owner.body, /ttsLanguage="th-TH"/);
 
     const second = await postVoice(port, "CA-owner-2", "client:owner");
     assert.match(second.body, /<Hangup\/>/);
@@ -199,9 +199,10 @@ function postToken(port: number, passcode: string): Promise<Response> {
   });
 }
 
-function postVoice(port: number, callSid: string, from: string): Promise<{ status: number; body: string }> {
+function postVoice(port: number, callSid: string, from: string, language?: string): Promise<{ status: number; body: string }> {
   const body = new URLSearchParams({
     From: from,
+    ...(language ? { YaiLanguage: language } : {}),
     To: "+15559990000",
     CallSid: callSid,
     CallStatus: "ringing",
@@ -235,3 +236,34 @@ function verify(token: string, secret: string): boolean {
   const expected = createHmac("sha256", secret).update(`${header}.${payload}`).digest("base64url");
   return expected === signature;
 }
+
+test("owner selects one voice, greeting and recognizer for the entire call", async (t) => {
+  const app = await start(callConfig({ WELCOME_GREETING: "สวัสดี Hello" }));
+  t.after(() => app.close());
+  const port = portOf(app);
+  const html = await (await fetch(`http://127.0.0.1:${port}/call`)).text();
+  assert.match(html, /option value="th" selected/);
+  assert.match(html, /option value="en"/);
+  assert.match(html, /option value="auto"/);
+  assert.match(html, /device.connect\(\{ params: \{ YaiLanguage: language.value/);
+  for (const [mode, locale, model] of [["th", "th-TH", "nova-2-general"], ["en", "en-US", "nova-3-general"]]) {
+    const from = "client:owner-" + mode;
+    const { body } = await postVoice(port, "CA-" + mode, from, mode);
+    const opening = body.split("<Language code")[0];
+    assert.match(opening, new RegExp(`ttsLanguage="${locale}"`));
+    assert.match(opening, new RegExp(`transcriptionLanguage="${locale}"`));
+    assert.match(opening, new RegExp(`speechModel="${model}"`));
+    assert.match(opening, mode === "th" ? /เอไอ/ : /AI grandma/);
+    assert.doesNotMatch(opening, mode === "th" ? /Hello|AI grandma/ : /[ก-๛]/);
+    assert.match(body, new RegExp(`name="YaiLanguage" value="${mode}"`));
+    assert.equal((await postVoice(port, "CA-" + mode, from, mode)).body, body);
+    const busy = await postVoice(port, "CA-busy-" + mode, from, mode);
+    assert.match(busy.body, new RegExp(`Say language="${locale}"`));
+  }
+  const phone = await postVoice(port, "CA-us", "+15550001111", "th");
+  assert.match(phone.body, /name="YaiLanguage" value="auto"/);
+  assert.match(phone.body, /your AI grandma/);
+  const unknown = await postVoice(port, "CA-odd", "client:other", 'en" injected="1');
+  assert.match(unknown.body, /name="YaiLanguage" value="auto"/);
+  assert.doesNotMatch(unknown.body, /injected/);
+});

@@ -146,7 +146,11 @@ TWILIO_TWIML_APP_SID=APxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 sudo systemctl restart yai-voice-npc
 ```
 
-Then go to `https://yai.sydear.space/call`, type the passcode, and tap โทร.
+Then go to `https://yai.sydear.space/call`, select Thai (default), English
+or Auto, type the passcode, and tap โทร. To change a fixed language, hang
+up and select another before dialing again. The shared `WELCOME_GREETING`
+is ignored. Optional `WELCOME_GREETING_TH` and `WELCOME_GREETING_EN` each
+replace one greeting. Keep the AI disclosure in the matching language.
 If any of those five variables is empty, `/call` stays 404 and the phone
 number is unchanged. The page loads the Voice SDK from `/call/voice.js`
 on this server. Twilio no longer hosts SDK 2 on a CDN. A wrong passcode

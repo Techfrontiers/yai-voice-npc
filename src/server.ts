@@ -9,7 +9,8 @@ import { mintVoiceToken } from "./accessToken.js";
 import { PasscodeGuard, passwordsMatch } from "./passcode.js";
 import { LatencyTracker, roundMs } from "./latency.js";
 import type { LlmClient } from "./llm.js";
-import { callerKey, isClientCaller, RateLimiter, maskCaller } from "./rateLimit.js";
+import { callLanguage } from "./language.js";
+import { callerKey, RateLimiter, maskCaller } from "./rateLimit.js";
 import { attachRelay, type LiveCall } from "./relay.js";
 import { parseForm, validateTwilioSignature } from "./signature.js";
 import { busyTwiml, conversationRelayTwiml, sayAndHangup } from "./twiml.js";
@@ -229,10 +230,11 @@ export function createServer(options: ServerOptions): YaiServer {
       sendXml(res, sayAndHangup("Yai has no voice yet. The voice id still needs to be chosen."));
       return;
     }
-    const owner = isClientCaller(params.From);
+    const profile = callLanguage(params.From, params.YaiLanguage);
+    const { owner } = profile;
     if (params.CallSid && slots.has(params.CallSid)) {
       log(`[yai] repeat webhook for call=${params.CallSid}`);
-      sendXml(res, conversationRelayTwiml(config, { owner }));
+      sendXml(res, conversationRelayTwiml(config, profile));
       return;
     }
     const caller = callerKey(params.From);
@@ -244,7 +246,7 @@ export function createServer(options: ServerOptions): YaiServer {
     const decision = prior ? limiter.tryReplaceDisconnected(caller) : limiter.tryAcquire(caller);
     if (!decision.ok) {
       log(`[yai] refused call from=${maskCaller(params.From)} reason=${decision.reason}`);
-      sendXml(res, busyTwiml());
+      sendXml(res, busyTwiml(profile.initial));
       return;
     }
     if (prior) {
@@ -254,7 +256,7 @@ export function createServer(options: ServerOptions): YaiServer {
     const callSid = params.CallSid || `webhook-${caller}-${Date.now()}`;
     holdSlot(callSid, caller);
     log(`[yai] incoming call from=${maskCaller(params.From)} call=${callSid}${owner ? " client" : ""}`);
-    sendXml(res, conversationRelayTwiml(config, { owner }));
+    sendXml(res, conversationRelayTwiml(config, profile));
   }
 
   async function handleCallToken(req: IncomingMessage, res: ServerResponse): Promise<void> {

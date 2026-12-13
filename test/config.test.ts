@@ -1,3 +1,4 @@
+import { callLanguage } from "../src/language.js";
 import { conversationRelayTwiml } from "../src/twiml.js";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -21,7 +22,7 @@ test("HOST defaults to every interface and the Twilio account SID is optional", 
 
 test("timeout tuning is reversible and invalid values never reach Relay", () => {
   const xml = (ms: string, mode = "multi") => conversationRelayTwiml(
-    loadConfig({ SPEECH_TIMEOUT_MS: ms, RELAY_STT_MODE: mode }), { owner: true },
+    loadConfig({ SPEECH_TIMEOUT_MS: ms, RELAY_STT_MODE: mode }), callLanguage("client:owner"),
   );
   for (const ms of ["", "0", "599", "600.5", "5001", "abc"]) {
     assert.match(xml(ms), /speechTimeout="600"/);

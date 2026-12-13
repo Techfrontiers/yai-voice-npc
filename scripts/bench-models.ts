@@ -105,14 +105,14 @@ function benchMessages(lang: "en" | "th", text: string, withPersona: boolean): C
     return [
       { role: "system", content: systemPrompt("th") },
       { role: "user", content: "ยาย หนูชื่อมีนา" },
-      { role: "assistant", content: "มีนาลูกเอ๋ย กินข้าวยังจ้ะ" },
+      { role: "assistant", content: "มีนาเหรอจ๊ะ ยายดีใจที่ได้คุยด้วยนะ" },
       { role: "user", content: text },
     ];
   }
   return [
     { role: "system", content: systemPrompt("en") },
     { role: "user", content: "My name is Meena." },
-    { role: "assistant", content: "Meena, look-oei, have you eaten yet?" },
+    { role: "assistant", content: "Meena, it's lovely to hear your voice." },
     { role: "user", content: text },
   ];
 }

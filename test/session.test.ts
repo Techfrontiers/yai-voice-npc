@@ -39,7 +39,7 @@ test("an empty interrupt drops a reply the caller never heard", () => {
 test("the model sees the greeting and earlier turns", () => {
   const session = new Session("en", "สวัสดีจ้า");
   session.noteUser("My name is Meena");
-  session.commitAssistant("Meena, look-oei, have you eaten?");
+  session.commitAssistant("Meena, how was your day?");
   const messages = session.messagesForModel("be yai");
   assert.deepEqual(messages[0], { role: "system", content: "be yai" });
   assert.equal(messages[1]?.content, "สวัสดีจ้า");

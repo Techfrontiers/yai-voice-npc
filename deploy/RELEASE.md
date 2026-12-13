@@ -10,7 +10,7 @@ Work from a separate, reviewed checkout of this repository. Keep the existing ch
 bash deploy/preflight.sh
 ```
 
-Inspect any local changes on the host. Reconcile intended behavior before proceeding. Keep `.env` out of Git. Confirm Node 22 or 24 at `/usr/bin/node`, npm, bash, git, jq, curl, flock and sudo. Review the live unit privately. The example assumes the current service is called `yai-voice-npc.service` and systemd reads `/opt/yai-voice-npc/.env`. Check the existing file contains production mode, loopback host, port 28100, correct provider settings and signature verification. Review any custom greeting for the bilingual AI disclosure. Only turn on `TRUST_PROXY` if the local reverse proxy sets X-Real-IP itself.
+Inspect any local changes on the host. Reconcile intended behavior before proceeding. Keep `.env` out of Git. Confirm Node 22 or 24 at `/usr/bin/node`, npm, bash, git, jq, curl, flock and sudo. Review the live unit privately. The example assumes the current service is called `yai-voice-npc.service` and systemd reads `/opt/yai-voice-npc/.env`. Check the existing file contains production mode, loopback host, port 28100, correct provider settings and signature verification. Review each language’s greeting for AI disclosure. The shared `WELCOME_GREETING` is retired. See `DEPLOY.md` for optional overrides. Only turn on `TRUST_PROXY` if the local reverse proxy sets X-Real-IP itself.
 
 ## 2. Stage an isolated release
 

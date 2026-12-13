@@ -12,9 +12,9 @@ test("a Latin sentence is English even when the session started in Thai", () => 
   assert.equal(bcp47("en"), "en-US");
 });
 
-test("Conversation Relay language hints are used when the transcript has no letters", () => {
-  assert.equal(detectCallerLanguage("123", "en", "th"), "en");
-  assert.equal(detectCallerLanguage("...", "th-TH", "en"), "th");
+test("Conversation Relay labels alone never switch language", () => {
+  assert.equal(detectCallerLanguage("123", "en", "th"), "th");
+  assert.equal(detectCallerLanguage("...", "th-TH", "en"), "en");
 });
 
 test("a short sound that is neither language does not flip the call", () => {
@@ -23,7 +23,27 @@ test("a short sound that is neither language does not flip the call", () => {
   assert.equal(detectCallerLanguage("1", "multi", "th"), "th");
 });
 
-test("mixed text follows whichever script is heavier", () => {
+test("mixed sentences follow conversational words rather than the longest name", () => {
   assert.equal(detectCallerLanguage("hello กินข้าวหรือยังวันนี้", "en-US", "en"), "th");
   assert.equal(detectCallerLanguage("I already ate rice กินแล้ว", "th-TH", "th"), "en");
+});
+
+test("a Thai conversation survives brands, names, digits and misleading STT hints", () => {
+  for (const text of ["OK", "yes", "Thank you!", "yes please", "Google", "Spotify", "Taylor Swift", "123", "หนูทำงานที่ Microsoft Office",
+    "ไป Central World มา", "ยายรู้จัก ChatGPT ไหม", "หนูกำลังเรียนภาษาอังกฤษ", "ไม่ต้องพูดอังกฤษ", "hello"]) {
+    assert.equal(detectCallerLanguage(text, "en-US", "th"), "th", text);
+  }
+  for (const text of ["อืม", "โอเค", "ครับ", "123", "OK"]) {
+    assert.equal(detectCallerLanguage(text, "th-TH", "en"), "en", text);
+  }
+});
+
+test("auto mode accepts deliberate switches and clear sentences", () => {
+  for (const text of ["พูดอังกฤษหน่อย", "ขอคุยภาษาอังกฤษ", "I got the job!", "English please", "What name did I give you?"]) {
+    assert.equal(detectCallerLanguage(text, "th-TH", "th"), "en", text);
+  }
+  for (const text of ["พูดไทย", "Thai, please", "Can we speak Thai?", "วันนี้หนูได้งานใหม่"]) {
+    assert.equal(detectCallerLanguage(text, "en-US", "en"), "th", text);
+  }
+  assert.equal(detectCallerLanguage("Hello", "multi", "th", true), "en");
 });

@@ -8,7 +8,7 @@ test("spoken filter drops think traces split across chunks and keeps token space
   assert.equal(filter.push("<thi"), "");
   assert.equal(filter.push("nk>secret</thi"), "");
   assert.equal(filter.push("nk>Hello"), "Hello");
-  assert.equal(filter.push(" look-oei"), " look-oei");
+  assert.equal(filter.push(" there"), " there");
   assert.equal(filter.flush(), "");
 });
 
@@ -38,7 +38,7 @@ test("NVIDIA streaming yields speakable tokens and skips reasoning", async () =>
   const frames = [
     chunk({ content: "<think>plan</think>" }),
     chunk({ content: "**Hello**" }),
-    chunk({ content: " look-oei" }),
+    chunk({ content: " there" }),
     "data: [DONE]\n\n",
   ];
   const llm = new NvidiaLlm({
@@ -56,7 +56,7 @@ test("NVIDIA streaming yields speakable tokens and skips reasoning", async () =>
   const messages: ChatMessage[] = [{ role: "user", content: "hi" }];
   const tokens: string[] = [];
   for await (const token of llm.stream(messages, new AbortController().signal)) tokens.push(token);
-  assert.deepEqual(tokens, ["Hello", " look-oei"]);
+  assert.deepEqual(tokens, ["Hello", " there"]);
 });
 
 test("a stream of only reasoning_content is an error", async () => {

@@ -23,7 +23,7 @@ test("a signed webhook returns Conversation Relay TwiML and a second call is ref
     assert.match(first.body, /<Language code="th-TH"/);
     assert.match(first.body, /<Language code="en-US"/);
     assert.match(first.body, /wss:\/\/yai\.example\.com\/ws/);
-    assert.match(first.body, /สวัสดีจ้า/);
+    assert.match(first.body, /your AI grandma/);
 
     const health = await fetch(`http://127.0.0.1:${port}/health`);
     assert.equal((await health.json()).activeCalls, 1);
