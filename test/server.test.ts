@@ -25,6 +25,9 @@ test("a signed webhook returns Conversation Relay TwiML and a second call is ref
     assert.match(first.body, /wss:\/\/yai\.example\.com\/ws/);
     assert.match(first.body, /สวัสดีจ้า/);
 
+    const health = await fetch(`http://127.0.0.1:${port}/health`);
+    assert.equal((await health.json()).activeCalls, 1);
+
     const repeat = await postVoice(port, "CA100", "+15550001111", "secret");
     assert.equal(repeat.status, 200);
     assert.match(repeat.body, /<ConversationRelay/);
@@ -83,11 +86,15 @@ test("health and the voice string", async () => {
     assert.equal(health.status, 200);
     const body = (await health.json()) as {
       ok: boolean;
+      activeCalls: number;
+      revision: string | null;
       model: string;
       failedTurns: number;
       emptyTurns: number;
     };
     assert.equal(body.ok, true);
+    assert.equal(body.activeCalls, 0);
+    assert.equal(body.revision, null);
     assert.equal(body.model, DEFAULT_MODEL);
     assert.equal(body.failedTurns, 0);
     assert.equal(body.emptyTurns, 0);

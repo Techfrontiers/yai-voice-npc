@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { devWarnings, loadConfig, productionProblems } from "./config.js";
 import { loadEnvFile } from "./env.js";
 import { NvidiaLlm } from "./llm.js";
@@ -25,7 +26,15 @@ const llm = new NvidiaLlm({
   maxTokens: config.maxTokens,
 });
 
-const { server } = createServer({ config, llm });
+// Only the release builder writes this file. Development builds have no revision.
+let revision: string | undefined;
+try {
+  const candidate = readFileSync(new URL("./REVISION", import.meta.url), "utf8").trim();
+  if (/^[a-f0-9]{40}$/.test(candidate)) revision = candidate;
+} catch (error) {
+  if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+}
+const { server } = createServer({ config, llm, revision });
 
 server.listen(config.port, config.host, () => {
   console.log(`[yai] listening on ${config.host}:${config.port}`);

@@ -9,6 +9,13 @@ billed by us. Keep auto-recharge off.
 Check remaining credits and applicable expiry in the Twilio Console. Keep the
 number reachable through 17 February 2027 at 08:00 in Bangkok.
 
+## Updating a live server
+
+Use the [verified release guide](deploy/RELEASE.md) for the optional
+server-side updater. It stages releases outside the existing checkout.
+Leave automatic updates off until you have checked local edits and
+tested a manual cutover. The original setup is documented below.
+
 ## NexNodo (systemd + nginx)
 
 The box is already prepared. Code lives at `/opt/yai-voice-npc`. nginx
