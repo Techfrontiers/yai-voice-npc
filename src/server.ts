@@ -1,5 +1,5 @@
-import { createReadStream } from "node:fs";
-import { access } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
+import { isIP } from "node:net";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer, type WebSocket } from "ws";
@@ -307,8 +307,9 @@ const voiceSdkPath = fileURLToPath(
 );
 
 async function sendVoiceSdk(res: ServerResponse): Promise<void> {
+  let sdk: Buffer;
   try {
-    await access(voiceSdkPath);
+    sdk = await readFile(voiceSdkPath);
   } catch {
     sendText(res, 404, "not found\n");
     return;
@@ -317,15 +318,14 @@ async function sendVoiceSdk(res: ServerResponse): Promise<void> {
     "Content-Type": "text/javascript; charset=utf-8",
     "Cache-Control": "public, max-age=86400",
   });
-  createReadStream(voiceSdkPath).pipe(res);
+  res.end(sdk);
 }
 
 function clientIp(req: IncomingMessage, trustProxy: boolean): string {
   if (trustProxy) {
-    const real = firstHeader(req, "x-real-ip");
-    if (real) return real.trim();
-    const forwarded = firstHeader(req, "x-forwarded-for");
-    if (forwarded) return forwarded.split(",")[0]?.trim() || "unknown";
+    // Only the single address explicitly overwritten by our reverse proxy.
+    const real = firstHeader(req, "x-real-ip")?.trim();
+    if (real && isIP(real)) return real;
   }
   return req.socket.remoteAddress ?? "unknown";
 }

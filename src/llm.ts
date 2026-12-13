@@ -44,6 +44,7 @@ export class NvidiaLlm implements LlmClient {
         stream: true,
         temperature: this.options.temperature,
         max_tokens: this.options.maxTokens,
+        ...(process.env.LLM_REASONING_EFFORT ? { reasoning_effort: process.env.LLM_REASONING_EFFORT } : {}),
       }),
       signal,
     });
