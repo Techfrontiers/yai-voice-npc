@@ -1,0 +1,13 @@
+[Unit]
+Description=Stage a verified Yai release and switch when idle
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=yai-build
+Group=yai-build
+WorkingDirectory=/opt/yai-releases
+Environment=NPM_CONFIG_CACHE=/opt/yai-releases/.npm
+Environment=YAI_FREEZE_UTC=2027-01-26T01:00:00Z
+ExecStart=/usr/local/libexec/yai-update --apply
+TimeoutStartSec=10min

@@ -18,6 +18,7 @@ export type ServerOptions = {
   config: Config;
   llm: LlmClient;
   tracker?: LatencyTracker;
+  revision?: string;
   log?: (line: string) => void;
   limiter?: RateLimiter;
   /** How long a dropped socket keeps its rate-limit slot and call memory. */
@@ -150,6 +151,8 @@ export function createServer(options: ServerOptions): YaiServer {
       sendJson(res, 200, {
         ok: true,
         service: "yai",
+        revision: options.revision ?? null,
+        activeCalls: slots.size,
         model: config.nvidiaModel,
         turns: stats.n,
         failedTurns: stats.failures,
