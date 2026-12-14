@@ -17,6 +17,7 @@ export class Session {
   /** BCP-47 language for the relay voice. Starts at multi. */
   relayLanguage = "multi";
   private playbackOpen = false;
+  private interruptedFlag = false;
 
   constructor(language: CallerLanguage, greeting: string, readonly mode: LanguageMode = "auto") {
     this.language = language;
@@ -48,6 +49,7 @@ export class Session {
    * If a reply is still being generated, store `heard` when there is any.
    */
   hearOnly(heard: string): void {
+    this.interruptedFlag = true;
     const text = heard.trim();
     const last = this.history[this.history.length - 1];
     if (this.playbackOpen && last?.role === "assistant") {
@@ -60,6 +62,12 @@ export class Session {
     if (last?.role === "assistant" && last.content === text) return;
     this.history.push({ role: "assistant", content: text });
     this.playbackOpen = false;
+  }
+
+  consumeInterrupted(): boolean {
+    const was = this.interruptedFlag;
+    this.interruptedFlag = false;
+    return was;
   }
 
   messagesForModel(system: string, limit = 30): ChatMessage[] {

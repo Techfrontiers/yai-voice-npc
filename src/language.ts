@@ -19,9 +19,17 @@ export function callLanguage(from?: string, requested?: string): CallLanguage {
 
 function requestedLanguage(text: string): CallerLanguage | undefined {
   // Match a request, not a mention like "I'm studying English" or "ไม่ต้องพูดอังกฤษ".
-  const en = text.match(/^(?:yai[, ]+)?(?:please )?(?:(?:can (?:you|we) |could you )?(?:speak|talk|reply|switch|answer) (?:to |in )?)?(thai|english)(?:[, ]+please)?[.?!]*$/i);
-  if (en) return en[1].toLowerCase() === "thai" ? "th" : "en";
-  const th = text.replace(/\s+/g, "").match(/^(?:ยาย)?(?:ช่วย|ขอ|ลอง)?(?:พูด|คุย|ตอบ|เปลี่ยน|สลับ)(?:เป็น|มาใช้|มา|ด้วย)?(?:ภาษา)?(อังกฤษ|ไทย)(?:หน่อย|ได้ไหม|ได้มั้ย|นะ|ค่ะ|ครับ|จ้ะ|สิ|จ้า|ที)*[.?!]*$/);
+  if (!/\b(?:don'?t|do not|not|never|learning|studying)\b/i.test(text)) {
+    const en = text.match(
+      /^(?:(?:yai|grandma)[, ]+)?(?:please )?(?:(?:can (?:you|we) |could you )?(?:try )?(?:speak|speaking|talk|talking|reply|switch|answer|say (?:hi|hello|that|something)) (?:to |in )?)?(thai|english)(?:[, ]+please)?[.?!]*$/i,
+    );
+    if (en) return en[1].toLowerCase() === "thai" ? "th" : "en";
+  }
+  const compact = text.replace(/\s+/g, "");
+  if (/(?:ไม่(?:ต้อง)?|อย่า)/.test(compact)) return undefined;
+  const th = compact.match(
+    /^(?:(?:คุณ)?ยาย)?(?:เดี๋ยว)?(?:ช่วย|ขอ|ลอง|รบกวน)?(?:พูด|คุย|ตอบ|เปลี่ยน|สลับ|ทักทาย|ทัก)(?:กรรมการ|เพื่อน|เขา)?(?:เป็น|มาใช้|มา|ด้วย)?(?:ภาษา)?(อังกฤษ|ไทย)(?:ให้(?:กรรมการ|เพื่อน|หนู|ผม|เขา)?ฟัง)?(?:หน่อย|ได้ไหม|ได้มั้ย|นะ|น้า|ค่ะ|คะ|ครับ|จ้ะ|จ๊ะ|สิ|จ้า|ที)*[.?!]*$/,
+  );
   if (th) return th[1] === "ไทย" ? "th" : "en";
 }
 

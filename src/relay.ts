@@ -150,6 +150,7 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
 
   const handleInterrupt = (message: InterruptMessage): void => {
     resumeConversation();
+    deps.tracker.interrupts += 1;
     const heard = message.utteranceUntilInterrupt ?? "";
     deps.log(
       `[yai] interrupt call=${call?.callSid ?? "?"} playedChars=${heard.length} after=${message.durationUntilInterruptMs ?? "?"}ms`,
@@ -234,6 +235,7 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
     call.session.language = detected;
     const target = bcp47(detected);
     if (target !== call.session.relayLanguage) {
+      if (call.session.relayLanguage !== "multi") deps.tracker.languageSwitches += 1;
       send({
         type: "language",
         ttsLanguage: target,
@@ -295,9 +297,10 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
         full += text;
         speak(text, false);
       };
+      const interrupted = call.session.consumeInterrupted();
       const messages = closing
         ? call.session.messagesForModel(closingPrompt(detected), 120)
-        : call.session.messagesForModel(systemPrompt(detected));
+        : call.session.messagesForModel(systemPrompt(detected, { interrupted }));
       for await (const chunk of deps.llm.stream(messages, signal)) {
         signal.throwIfAborted();
         clearTimeout(deadline);

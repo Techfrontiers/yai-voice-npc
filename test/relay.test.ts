@@ -631,3 +631,32 @@ test("follow mode still sends Turn-1 language for phone calls and setup triggers
   assert.equal(typeof langFrame?.hints, "string");
   ws.close();
 });
+
+test("interrupt injects a one-turn barge-in cue and /health tracks interrupts, switches, and bangkokPeriod", async t => {
+  const llm = new ScriptedLlm();
+  const { port, close } = await listen(llm);
+  t.after(close);
+  const ws = await openSocket(port);
+  const inbox = new Inbox(ws);
+  wsSend(ws, setup("VX-npc-metrics"));
+
+  await promptTurn(ws, inbox, "Hello Grandma", "en-US");
+  wsSend(ws, { type: "interrupt", utteranceUntilInterrupt: "You said:", durationUntilInterruptMs: 400 });
+  await promptTurn(ws, inbox, "Actually it is Thursday!", "en-US");
+  await promptTurn(ws, inbox, "ยาย คุยภาษาไทยกันนะ", "th-TH");
+
+  assert.doesNotMatch(llm.calls[0]?.[0]?.content ?? "", /jumped in mid-sentence/);
+  assert.match(llm.calls[1]?.[0]?.content ?? "", /jumped in mid-sentence/);
+  assert.doesNotMatch(llm.calls[2]?.[0]?.content ?? "", /พูดแทรก/);
+
+  const res = await fetch(`http://127.0.0.1:${port}/health`);
+  const body = (await res.json()) as {
+    bangkokPeriod: string;
+    interrupts: number;
+    languageSwitches: number;
+  };
+  assert.match(body.bangkokPeriod, /^(?:early_morning|late_morning|afternoon|sunset|evening|late_night)$/);
+  assert.equal(body.interrupts, 1);
+  assert.equal(body.languageSwitches, 1);
+  ws.close();
+});

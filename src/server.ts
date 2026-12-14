@@ -14,6 +14,7 @@ import { callerKey, RateLimiter, maskCaller } from "./rateLimit.js";
 import { attachRelay, type LiveCall } from "./relay.js";
 import { parseForm, validateTwilioSignature } from "./signature.js";
 import { busyTwiml, conversationRelayTwiml, sayAndHangup, voiceModelOf } from "./twiml.js";
+import { bangkokPeriod } from "./world.js";
 
 export type ServerOptions = {
   config: Config;
@@ -172,9 +173,12 @@ export function createServer(options: ServerOptions): YaiServer {
           config.reasoningEffort,
         ) ?? null,
         ttsModel: voiceModelOf(config.elevenLabsVoiceId, config.elevenLabsVoiceModel),
+        bangkokPeriod: bangkokPeriod(),
         turns: stats.n,
         failedTurns: stats.failures,
         emptyTurns: stats.empties,
+        interrupts: tracker.interrupts,
+        languageSwitches: tracker.languageSwitches,
         speakerEvents: tracker.speakerEvents,
         relayGap: tracker.gapSummary(),
         modelFirstToken: tracker.modelStartSummary(),

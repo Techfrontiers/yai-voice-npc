@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { DEFAULT_GREETING, HINTS, busyLine, fallbackLine, goodbyeLine, silenceNudge, systemPrompt } from "../src/persona.js";
 import { ReplyLanguage } from "../src/replyLanguage.js";
+import { bangkokHour, bangkokScene } from "../src/world.js";
 
 test("greetings, voice prompts and fixed lines each speak one language", () => {
   const thai = systemPrompt("th");
@@ -51,4 +52,33 @@ test("both personas encourage one relevant follow-up and leave room to listen", 
   assert.match(english, /already answered/);
   assert.match(english, /just listen/);
   assert.match(english, /Never bring up food/);
+  assert.match(english, /never like a therapist/);
+});
+
+test("Bangkok world scenes cover all six periods in pure Thai and English", () => {
+  const cases = [
+    ["2026-12-13T23:00:00Z", 6, "early_morning"],
+    ["2026-12-14T03:00:00Z", 10, "late_morning"],
+    ["2026-12-14T07:00:00Z", 14, "afternoon"],
+    ["2026-12-14T10:00:00Z", 17, "sunset"],
+    ["2026-12-14T13:00:00Z", 20, "evening"],
+    ["2026-12-14T18:00:00Z", 1, "late_night"],
+  ] as const;
+  for (const [iso, expectedHour, expectedPeriod] of cases) {
+    const now = new Date(iso);
+    assert.equal(bangkokHour(now), expectedHour);
+    const th = bangkokScene("th", now);
+    const en = bangkokScene("en", now);
+    assert.equal(th.period, expectedPeriod);
+    assert.equal(en.period, expectedPeriod);
+    assert.doesNotMatch(th.cue, /[a-z]/i);
+    assert.doesNotMatch(en.cue, /[ก-๛]|look.oei/i);
+  }
+
+  const thInterrupted = systemPrompt("th", { interrupted: true });
+  const enInterrupted = systemPrompt("en", { interrupted: true });
+  assert.match(thInterrupted, /พูดแทรก/);
+  assert.doesNotMatch(thInterrupted, /[a-z]/i);
+  assert.match(enInterrupted, /jumped in mid-sentence/);
+  assert.doesNotMatch(enInterrupted, /[ก-๛]|look.oei/i);
 });

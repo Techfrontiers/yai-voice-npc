@@ -47,3 +47,18 @@ test("auto mode accepts deliberate switches and clear sentences", () => {
   }
   assert.equal(detectCallerLanguage("Hello", "multi", "th", true), "en");
 });
+
+test("natural demo switch requests work while negations stay in the current language", () => {
+  for (const text of [
+    "ยาย ลองพูดภาษาอังกฤษให้กรรมการฟังหน่อยสิ",
+    "ยาย ทักทายกรรมการเป็นภาษาอังกฤษหน่อย",
+    "คุณยาย ช่วยพูดภาษาอังกฤษให้ฟังหน่อยได้ไหม",
+  ]) {
+    assert.equal(detectCallerLanguage(text, "th-TH", "th"), "en", text);
+  }
+  assert.equal(detectCallerLanguage("Grandma, can you say hi in Thai?", "en-US", "en"), "th");
+  for (const text of ["ไม่ต้องพูดภาษาอังกฤษให้ฟัง", "อย่าพูดอังกฤษ", "หนูกำลังเรียนภาษาอังกฤษ"]) {
+    assert.equal(detectCallerLanguage(text, "th-TH", "th"), "th", text);
+  }
+  assert.equal(detectCallerLanguage("Don't speak Thai", "en-US", "en"), "en");
+});

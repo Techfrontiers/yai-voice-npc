@@ -15,6 +15,7 @@ loadEnvFile();
  *   npm run dev
  *   npm run simulate
  *   npm run simulate -- --care
+ *   npm run simulate -- --demo
  *
  * If nothing is listening on 127.0.0.1:$PORT, this script starts a local
  * server for the chat and stops it afterwards. Signature checks are turned
@@ -51,7 +52,19 @@ const careTurns = [
   { lang: "en-US", text: "I just need you to listen. I put so much pressure on myself." },
   { lang: "en-US", text: "Thanks for listening, Grandma. Good night." },
 ];
-const turns = process.argv.includes("--care") ? careTurns : basicTurns;
+const demoTurns: Array<{ lang: string; text: string; interruptBefore?: boolean }> = [
+  { lang: "th-TH", text: "ยาย พรุ่งนี้หนูมีสัมภาษณ์งานที่บริษัทในฝัน ตื่นเต้นมากเลย" },
+  {
+    lang: "th-TH",
+    text: "เดี๋ยวก่อนยาย หนูพูดผิด จริงๆ สัมภาษณ์วันพฤหัสนะ ไม่ใช่พรุ่งนี้",
+    interruptBefore: true,
+  },
+  { lang: "th-TH", text: "ยาย ลองพูดภาษาอังกฤษให้กรรมการฟังหน่อยสิ" },
+  { lang: "en-US", text: "When did I say my job interview is?" },
+  { lang: "en-US", text: "Thanks Yai, I have to go now." },
+];
+const turns: Array<{ lang: string; text: string; interruptBefore?: boolean }> =
+  process.argv.includes("--demo") ? demoTurns : process.argv.includes("--care") ? careTurns : basicTurns;
 
 const fallbackReplies = new Set([fallbackLine("th"), fallbackLine("en")]);
 const serverErrors: string[] = [];
@@ -96,9 +109,16 @@ try {
       }),
     );
 
+    let lastReply = "";
     for (const turn of turns) {
+      if (turn.interruptBefore && lastReply) {
+        const heard = lastReply.slice(0, Math.max(12, Math.floor(lastReply.length / 2))).trim();
+        console.log(`\n[caller interrupts after: ${JSON.stringify(heard)}]`);
+        ws.send(JSON.stringify({ type: "interrupt", utteranceUntilInterrupt: heard, durationUntilInterruptMs: 900 }));
+      }
       console.log(`\nYou (${turn.lang}): ${turn.text}`);
       const reply = await say(ws, turn.text, turn.lang);
+      lastReply = reply;
       console.log(`Yai: ${reply}`);
       if (!reply.trim() || fallbackReplies.has(reply.trim())) {
         console.error(

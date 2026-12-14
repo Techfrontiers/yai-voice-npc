@@ -62,6 +62,8 @@ export class LatencyTracker {
 
   failures = 0;
   empties = 0;
+  interrupts = 0;
+  languageSwitches = 0;
   private warned = false;
   private brokenWarned = false;
 
