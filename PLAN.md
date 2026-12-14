@@ -138,12 +138,31 @@ sydear directing. Meena keeps the plan, the repo, and the deadline.
 - Language: Yai answers in the caller's language (Thai for sydear's testing,
   natural conversational English for judges).
 
+## Progress update (2026-12-14)
+
+- **Sub-1s live latency achieved (NexNodo `b537e1c`):**
+  - Switched LLM from `gemini-3.8-flash` (`low`, ~1,752 ms bench median TTFT; 2,275 ms live `relayGap` p50) to **`gemini-3.5-flash-lite`** (`LLM_REASONING_EFFORT=minimal`, ~526 ms bench median TTFT), auto-omitting deprecated `temperature` on Gemini 3.5+ and pre-warming DNS/TCP/TLS on call `setup`.
+  - Switched TTS to **`ELEVENLABS_VOICE_MODEL=v4_turbo`** (`playback` p50 dropped to 377 ms, max 541 ms) and removed the redundant Turn-1 `{ type: "language" }` frame.
+  - Measured on live browser calls (`https://yai.sydear.space/health`, 13 turns, 0 failed, 0 empty, 3 interrupts, 2 language switches): **`relayGap` p50 = 958 ms, p95 = 1,498 ms** (`app` p50 559 ms, `playback` p50 377 ms, 7/11 samples under 1s; `modelFirstToken` p50 558 ms, 12/13 under 1s).
+- **Track 2 Voice-First NPC upgrades:**
+  - Added real-time Bangkok time-of-day world context (`src/world.ts`, 6 periods, exposed as `bangkokPeriod` on `/health`).
+  - Sharpened Thai and English greetings and personas (`src/persona.ts`) to remove therapist clichés and keep lively 1–2 sentence spoken grandmother cadence.
+  - Added a one-turn post-interrupt barge-in pivot cue (`src/session.ts`, `src/relay.ts`) and `/health` counters for `interrupts` and `languageSwitches`.
+  - Expanded natural Thai↔English switch recognition (`src/language.ts`, including live-demo requests such as `"ยาย ลองพูดภาษาอังกฤษให้กรรมการฟังหน่อยสิ"`) and added `npm run simulate -- --demo` rehearsal mode.
+- **Thai STT & turn-taking fixes (verified live):**
+  - Confirmed Deepgram `nova-3` `language=multi` omits Thai (`th-TH`) and Deepgram `nova-2-general` had weak Thai accuracy. Switched default & NexNodo to **`RELAY_STT_MODE=follow`**, with **`STT_PROVIDER_TH=Google`** (`STT_MODEL_TH=auto`, omitting unsupported `telephony` model and unsupported `hints` for Google `th-TH/long` to avoid Twilio error `64101`), while keeping English on Deepgram `nova-3-general`.
+  - Relaxed silence margins to `TURN_MIN_SILENCE_MS=500` and `SPEECH_TIMEOUT_MS=1000` to prevent mid-sentence Thai cutoffs.
+  - Known behavior in `follow` mode: once switched to `en-US`, STT listens in English only, so returning to Thai requires saying `"Please speak Thai"` / `"Thai please"` in English.
+- **Production & verification:**
+  - Live on NexNodo via `/usr/local/libexec/yai-update` (`current=b537e1c`, 78/78 unit tests + GitHub Actions **Verify Yai** passing; `.env` backup saved at `/opt/yai-voice-npc/.env.bak-pre-sub2s`).
+
 ## Open items
 
-- [ ] Final ElevenLabs voice id (older female, works in Thai and English)
-- [ ] Twilio US phone number for the demo and the judges
-- [ ] Switch the `yai-voice-npc` unit from the `server/` placeholder to this app (`DEPLOY.md`)
-- [ ] One real call, then leave the process up
-- [ ] Public YouTube demo, under 3 minutes, live call in the first 10–15 seconds
-- [ ] Paste the English description above into Devpost
-- [ ] Freeze the running build at the deadline and leave it through 16 February 2027
+- [x] Final ElevenLabs voice id configured and tested live (`v4_turbo`)
+- [x] Switch the `yai-voice-npc` unit from the `server/` placeholder to verified releases (`deploy/RELEASE.md`)
+- [x] Real browser calls verified under 2s (`relayGap` p50 958 ms, p95 1,498 ms, 0 failures) with Google Thai STT + Deepgram English STT
+- [ ] Optional polish: review voice/persona preferences or add DTMF/UI language toggle if desired
+- [ ] Buy and configure Twilio US phone number (`POST https://yai.sydear.space/voice`) for the demo and judges, and verify one real phone call
+- [ ] Record public YouTube demo under 3 minutes (live call in the first 10–15 seconds; Thai call with English subtitles + live mid-call switch to English for judges + architecture/latency overview)
+- [ ] Update and paste the English description (plus a short judge test guide) into Devpost
+- [ ] Freeze the running build at the deadline (25 January 2027, 17:00 PT) and leave it live through 16 February 2027
