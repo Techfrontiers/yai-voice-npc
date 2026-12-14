@@ -77,11 +77,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     modelIdleTimeoutMs: boundedMs(env, "MODEL_IDLE_TIMEOUT_MS", 1000, 30000, 4500),
     multilingualStt: env.RELAY_STT_MODE === "multi",
     sttProviderTh: sttProviderFrom(env, "STT_PROVIDER_TH"),
-    sttModelTh: strFrom(
-      env,
-      "STT_MODEL_TH",
-      sttProviderFrom(env, "STT_PROVIDER_TH") === "Google" ? "telephony" : "nova-3-general",
-    ),
+    sttModelTh: sttModelThFrom(env, sttProviderFrom(env, "STT_PROVIDER_TH")),
     sttModelEn: strFrom(env, "STT_MODEL_EN", "nova-3-general"),
     sttModelMulti: strFrom(env, "STT_MODEL_MULTI", "nova-3-general"),
     callPagePasscode: strFrom(env, "CALL_PAGE_PASSCODE"),
@@ -105,7 +101,14 @@ export function isCallPageEnabled(config: Config): boolean {
 }
 
 function sttProviderFrom(env: NodeJS.ProcessEnv, name: string): "Google" | "Deepgram" {
-  return env[name]?.trim().toLowerCase() === "deepgram" ? "Deepgram" : "Google";
+  return env[name]?.trim().toLowerCase() === "google" ? "Google" : "Deepgram";
+}
+
+function sttModelThFrom(env: NodeJS.ProcessEnv, provider: "Google" | "Deepgram"): string {
+  const raw = env.STT_MODEL_TH?.trim() ?? "";
+  if (raw.toLowerCase() === "auto" || raw.toLowerCase() === "none") return "";
+  if (raw) return raw;
+  return provider === "Google" ? "" : "nova-2-general";
 }
 
 function strFrom(env: NodeJS.ProcessEnv, name: string, fallback = ""): string {

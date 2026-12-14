@@ -106,8 +106,8 @@ test("health and the voice string", async () => {
     assert.equal(body.reasoningEffort, null);
     assert.equal(body.ttsModel, "v4");
     assert.equal(body.sttMode, "follow");
-    assert.equal(body.sttProviderTh, "Google");
-    assert.equal(body.sttModelTh, "telephony");
+    assert.equal(body.sttProviderTh, "Deepgram");
+    assert.equal(body.sttModelTh, "nova-2-general");
     assert.equal(body.speechTimeoutMs, 1000);
     assert.equal(body.turnMinSilenceMs, 500);
     assert.equal(JSON.stringify(body).includes(VOICE), false);

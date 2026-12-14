@@ -175,7 +175,7 @@ export function createServer(options: ServerOptions): YaiServer {
         ttsModel: voiceModelOf(config.elevenLabsVoiceId, config.elevenLabsVoiceModel),
         sttMode: config.multilingualStt ? "multi" : "follow",
         sttProviderTh: config.sttProviderTh,
-        sttModelTh: config.sttModelTh,
+        sttModelTh: config.sttModelTh || null,
         speechTimeoutMs: config.speechTimeoutMs,
         turnMinSilenceMs: config.turnDetection ? config.turnMinSilenceMs : null,
         bangkokPeriod: bangkokPeriod(),

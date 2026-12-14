@@ -56,8 +56,7 @@ export function conversationRelayTwiml(config: Config, profile: CallLanguage = c
       ttsLanguage="${bcp47(initial)}"
       transcriptionLanguage="${listen}"
       ttsProvider="ElevenLabs"
-      transcriptionProvider="${escapeXml(transcriptionProvider)}"
-      speechModel="${escapeXml(speechModel)}"
+      transcriptionProvider="${escapeXml(transcriptionProvider)}"${speechModel ? `\n      speechModel="${escapeXml(speechModel)}"` : ""}
       voice="${v}"
       interruptible="any"
       interruptSensitivity="medium"
@@ -66,7 +65,7 @@ export function conversationRelayTwiml(config: Config, profile: CallLanguage = c
       elevenlabsTextNormalization="off"
       events="speaker-events"${config.turnDetection ? ` turnDetection="true" turnMinSilence="${config.turnMinSilenceMs}"` : ""}${config.speechTimeoutMs === null ? "" : ` speechTimeout="${config.speechTimeoutMs}"`}
       hints="${escapeXml(hints)}">
-      <Language code="th-TH" ttsProvider="ElevenLabs" voice="${v}" transcriptionProvider="${escapeXml(config.sttProviderTh)}" speechModel="${escapeXml(config.sttModelTh)}"/>
+      <Language code="th-TH" ttsProvider="ElevenLabs" voice="${v}" transcriptionProvider="${escapeXml(config.sttProviderTh)}"${config.sttModelTh ? ` speechModel="${escapeXml(config.sttModelTh)}"` : ""}/>
       <Language code="en-US" ttsProvider="ElevenLabs" voice="${v}" transcriptionProvider="Deepgram" speechModel="${escapeXml(config.sttModelEn)}"/>
       <Language code="multi" ttsProvider="ElevenLabs" voice="${v}" transcriptionProvider="Deepgram" speechModel="${escapeXml(config.sttModelMulti)}"/>
       <Parameter name="rateReserved" value="1"/>

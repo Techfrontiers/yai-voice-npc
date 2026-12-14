@@ -43,23 +43,25 @@ test("timeout tuning is reversible and invalid values never reach Relay", () => 
   assert.match(usPhone, /speechModel="nova-3-general"/);
   const thPhone = conversationRelayTwiml(loadConfig({}), callLanguage("+66812345678"));
   assert.match(thPhone, /transcriptionLanguage="th-TH"/);
-  assert.match(thPhone, /transcriptionProvider="Google"/);
-  assert.match(thPhone, /speechModel="telephony"/);
+  assert.match(thPhone, /transcriptionProvider="Deepgram"/);
+  assert.match(thPhone, /speechModel="nova-2-general"/);
 
-  const thDeepgram = conversationRelayTwiml(
-    loadConfig({ STT_PROVIDER_TH: "Deepgram", TURN_MIN_SILENCE_MS: "300" }),
+  const thGoogle = conversationRelayTwiml(
+    loadConfig({ STT_PROVIDER_TH: "Google", TURN_MIN_SILENCE_MS: "300" }),
     callLanguage("+66812345678"),
   );
-  assert.match(thDeepgram, /transcriptionProvider="Deepgram"/);
-  assert.match(thDeepgram, /speechModel="nova-3-general"/);
-  assert.match(thDeepgram, /turnMinSilence="300"/);
+  const thGoogleOpening = thGoogle.split("<Language code")[0];
+  assert.match(thGoogleOpening, /transcriptionProvider="Google"/);
+  assert.doesNotMatch(thGoogleOpening, /speechModel=/);
+  assert.match(thGoogle, /<Language code="th-TH"[^>]*transcriptionProvider="Google"\/>/);
+  assert.match(thGoogleOpening, /turnMinSilence="300"/);
 
-  const thNova2 = conversationRelayTwiml(
-    loadConfig({ STT_PROVIDER_TH: "deepgram", STT_MODEL_TH: "nova-2-general", TURN_MIN_SILENCE_MS: "9999" }),
+  const thNova3 = conversationRelayTwiml(
+    loadConfig({ STT_PROVIDER_TH: "deepgram", STT_MODEL_TH: "nova-3-general", TURN_MIN_SILENCE_MS: "9999" }),
     callLanguage("+66812345678"),
   );
-  assert.match(thNova2, /speechModel="nova-2-general"/);
-  assert.match(thNova2, /turnMinSilence="500"/);
+  assert.match(thNova3, /speechModel="nova-3-general"/);
+  assert.match(thNova3, /turnMinSilence="500"/);
 });
 
 test("turn detection keeps a valid silence margin, is reversible, and Relay returns to Hangup", () => {

@@ -246,7 +246,7 @@ test("owner selects one voice, greeting and recognizer for the entire call", asy
   assert.match(html, /option value="en"/);
   assert.match(html, /option value="auto"/);
   assert.match(html, /device.connect\(\{ params: \{ YaiLanguage: language.value/);
-  for (const [mode, locale, provider, model] of [["th", "th-TH", "Google", "telephony"], ["en", "en-US", "Deepgram", "nova-3-general"]]) {
+  for (const [mode, locale, provider, model] of [["th", "th-TH", "Deepgram", "nova-2-general"], ["en", "en-US", "Deepgram", "nova-3-general"]]) {
     const from = "client:owner-" + mode;
     const { body } = await postVoice(port, "CA-" + mode, from, mode);
     const opening = body.split("<Language code")[0];
