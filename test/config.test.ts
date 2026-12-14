@@ -21,19 +21,27 @@ test("HOST defaults to every interface and the Twilio account SID is optional", 
 });
 
 test("timeout tuning is reversible and invalid values never reach Relay", () => {
-  const xml = (ms: string, mode = "multi") => conversationRelayTwiml(
+  const xml = (ms: string, mode = "") => conversationRelayTwiml(
     loadConfig({ SPEECH_TIMEOUT_MS: ms, RELAY_STT_MODE: mode }), callLanguage("client:owner"),
   );
   for (const ms of ["", "0", "599", "600.5", "5001", "abc"]) {
     assert.match(xml(ms), /speechTimeout="600"/);
   }
-  assert.match(xml("1000", "follow"), /transcriptionLanguage="th-TH"/);
+  assert.match(xml("1000"), /transcriptionLanguage="th-TH"/);
+  assert.match(xml("1000", "multi"), /transcriptionLanguage="multi"/);
   assert.match(xml("1000"), /speechTimeout="1000"/);
   assert.match(xml("5000"), /speechTimeout="5000"/);
   assert.doesNotMatch(xml("provider"), /speechTimeout=/);
   assert.match(xml("provider"), /events="speaker-events"/);
-  assert.match(xml("600"), /transcriptionLanguage="multi"/);
+  assert.match(xml("600"), /transcriptionLanguage="th-TH"/);
   assert.equal(loadConfig({ MODEL_IDLE_TIMEOUT_MS: "-1" }).modelIdleTimeoutMs, 4500);
+
+  const usPhone = conversationRelayTwiml(loadConfig({}), callLanguage("+15550102030"));
+  assert.match(usPhone, /transcriptionLanguage="en-US"/);
+  assert.match(usPhone, /speechModel="nova-3-general"/);
+  const thPhone = conversationRelayTwiml(loadConfig({}), callLanguage("+66812345678"));
+  assert.match(thPhone, /transcriptionLanguage="th-TH"/);
+  assert.match(thPhone, /speechModel="nova-2-general"/);
 });
 
 test("turn detection keeps a valid silence margin, is reversible, and Relay returns to Hangup", () => {

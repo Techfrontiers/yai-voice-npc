@@ -173,6 +173,7 @@ export function createServer(options: ServerOptions): YaiServer {
           config.reasoningEffort,
         ) ?? null,
         ttsModel: voiceModelOf(config.elevenLabsVoiceId, config.elevenLabsVoiceModel),
+        sttMode: config.multilingualStt ? "multi" : "follow",
         bangkokPeriod: bangkokPeriod(),
         turns: stats.n,
         failedTurns: stats.failures,

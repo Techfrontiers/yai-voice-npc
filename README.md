@@ -87,7 +87,7 @@ For real audio tests, select Auto on the owner’s browser page and repeat the t
 
 [Twilio Turn Detection](https://www.twilio.com/docs/voice/twiml/connect/conversationrelay) uses a minimum silence of 250 ms with a 600 ms default timeout if uncertain. Check for clipped Thai and English phrases. Set `RELAY_TURN_DETECTION=false` to restore the prior timing or `SPEECH_TIMEOUT_MS=provider` to leave timing to the STT provider. A new final transcript cancels an unfinished model request before its first spoken text. Simple audio checks like “ยายได้ยินหนูไหม” get a local response. No speculative model calls are made for partial transcripts.
 
-`SPEECH_TIMEOUT_MS` defaults to 600. Set it to 1000 for the previous delay or `provider` to omit the attribute. `RELAY_STT_MODE=follow` restores the old browser Thai-first and per-turn recognition settings. `MODEL_IDLE_TIMEOUT_MS` defaults to 4500 and resets when the model streams speakable text. Restart after changing settings.
+`SPEECH_TIMEOUT_MS` defaults to 600. Set it to 1000 for the previous delay or `provider` to omit the attribute. `RELAY_STT_MODE` defaults to `follow` (starting browser/+66 calls on `th-TH` and US calls on `en-US`, switching STT and TTS together, because Deepgram `multi` omits Thai); set `RELAY_STT_MODE=multi` only for languages in Deepgram's multilingual pool. `MODEL_IDLE_TIMEOUT_MS` defaults to 4500 and resets when the model streams speakable text. Restart after changing settings.
 
 - `/health` reports `avgFirstTextSentMs` for the app's first outgoing text. The legacy `avgFirstSpokenMs` field is an alias.
 - `activeCalls` includes every reserved slot. `callStates` separates connected calls, pending setups and disconnected calls awaiting reconnect.

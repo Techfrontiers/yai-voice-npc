@@ -111,7 +111,8 @@ test("setup, prompts, language switching, and memory", async () => {
     );
     const thaiSwitch = inbox.messages.slice(beforeThai).find((message) => message.type === "language");
     assert.equal(thaiSwitch?.ttsLanguage, "th-TH");
-    assert.equal(thaiSwitch?.transcriptionLanguage, undefined);
+    assert.equal(thaiSwitch?.transcriptionLanguage, "th-TH");
+    assert.equal(typeof thaiSwitch?.hints, "string");
     assert.match(inbox.texts().join(""), /กินข้าว/);
     assert.match(llm.calls[1]?.map((message) => message.content).join("\n") ?? "", /Hello, it is Meena/);
 
@@ -122,7 +123,8 @@ test("setup, prompts, language switching, and memory", async () => {
     );
     const enSwitch = inbox.messages.slice(beforeBackEn).find((message) => message.type === "language");
     assert.equal(enSwitch?.ttsLanguage, "en-US");
-    assert.equal(enSwitch?.transcriptionLanguage, undefined);
+    assert.equal(enSwitch?.transcriptionLanguage, "en-US");
+    assert.equal(typeof enSwitch?.hints, "string");
     assert.ok(logs.some((line) => line.includes("avgFirstSpoken=")));
     ws.close();
   } finally {
@@ -608,27 +610,26 @@ test("a phone call stays in Thai over an English brand, OK and digits, then swit
   ws.close();
 });
 
-test("follow mode still sends Turn-1 language for phone calls and setup triggers LLM warmup", async t => {
+test("multi STT mode omits transcriptionLanguage on switch and setup triggers LLM warmup", async t => {
   let warmups = 0;
   const llm: LlmClient = {
     warmup() {
       warmups += 1;
     },
     async *stream() {
-      yield "Hello there.";
+      yield "ดีจ้ะ";
     },
   };
-  const { port, close } = await listen(llm, { config: { multilingualStt: false } });
+  const { port, close } = await listen(llm, { config: { multilingualStt: true } });
   t.after(close);
   const ws = await openSocket(port);
   const inbox = new Inbox(ws);
-  wsSend(ws, setup("VX-follow"));
-  await promptTurn(ws, inbox, "Hello Yai", "en-US");
+  wsSend(ws, setup("VX-multi"));
+  await promptTurn(ws, inbox, "สวัสดียาย", "th-TH");
   assert.equal(warmups, 1);
   const langFrame = inbox.messages.find((m) => m.type === "language");
-  assert.equal(langFrame?.ttsLanguage, "en-US");
-  assert.equal(langFrame?.transcriptionLanguage, "en-US");
-  assert.equal(typeof langFrame?.hints, "string");
+  assert.equal(langFrame?.ttsLanguage, "th-TH");
+  assert.equal(langFrame?.transcriptionLanguage, undefined);
   ws.close();
 });
 

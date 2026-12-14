@@ -39,8 +39,8 @@ export function conversationRelayTwiml(config: Config, profile: CallLanguage = c
   );
   const url = config.publicWsUrl || `wss://localhost:${config.port}/ws`;
   const v = escapeXml(voice);
-  const { initial, mode, owner } = profile;
-  const fixed = mode !== "auto" || (!config.multilingualStt && owner);
+  const { initial, mode } = profile;
+  const fixed = mode !== "auto" || !config.multilingualStt;
   const listen = fixed ? bcp47(initial) : "multi";
   const speechModel = fixed ? (initial === "th" ? config.sttModelTh : config.sttModelEn) : config.sttModelMulti;
   const hints = HINTS[fixed ? initial : "multi"];

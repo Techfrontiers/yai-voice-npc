@@ -139,14 +139,14 @@ test("too many wrong passcodes lock the token endpoint", async () => {
   }
 });
 
-test("browser and phone start with multilingual recognition and separate rate buckets", async () => {
+test("browser and phone start with matching monolingual recognition and separate rate buckets", async () => {
   const app = await start(callConfig({ MAX_CONCURRENT_PER_NUMBER: "1" }));
   try {
     const port = portOf(app);
     const owner = await postVoice(port, "CA-owner", "client:owner");
     assert.equal(owner.status, 200);
     assert.match(owner.body, /<ConversationRelay/);
-    assert.match(owner.body, /transcriptionLanguage="multi"/);
+    assert.match(owner.body, /transcriptionLanguage="th-TH"/);
     assert.match(owner.body, /ttsLanguage="th-TH"/);
 
     const second = await postVoice(port, "CA-owner-2", "client:owner");
@@ -155,7 +155,7 @@ test("browser and phone start with multilingual recognition and separate rate bu
 
     const phone = await postVoice(port, "CA-phone", "+15550001111");
     assert.match(phone.body, /<ConversationRelay/);
-    assert.match(phone.body, /transcriptionLanguage="multi"/);
+    assert.match(phone.body, /transcriptionLanguage="en-US"/);
   } finally {
     await app.close();
   }

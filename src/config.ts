@@ -72,7 +72,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     speechTimeoutMs: env.SPEECH_TIMEOUT_MS === "provider"
       ? null : boundedMs(env, "SPEECH_TIMEOUT_MS", 600, 5000, 600),
     modelIdleTimeoutMs: boundedMs(env, "MODEL_IDLE_TIMEOUT_MS", 1000, 30000, 4500),
-    multilingualStt: env.RELAY_STT_MODE !== "follow",
+    multilingualStt: env.RELAY_STT_MODE === "multi",
     sttModelTh: strFrom(env, "STT_MODEL_TH", "nova-2-general"),
     sttModelEn: strFrom(env, "STT_MODEL_EN", "nova-3-general"),
     sttModelMulti: strFrom(env, "STT_MODEL_MULTI", "nova-3-general"),
