@@ -25,8 +25,9 @@ test("timeout tuning is reversible and invalid values never reach Relay", () => 
     loadConfig({ SPEECH_TIMEOUT_MS: ms, RELAY_STT_MODE: mode }), callLanguage("client:owner"),
   );
   for (const ms of ["", "0", "599", "600.5", "5001", "abc"]) {
-    assert.match(xml(ms), /speechTimeout="600"/);
+    assert.match(xml(ms), /speechTimeout="1000"/);
   }
+  assert.match(xml("600"), /speechTimeout="600"/);
   assert.match(xml("1000"), /transcriptionLanguage="th-TH"/);
   assert.match(xml("1000", "multi"), /transcriptionLanguage="multi"/);
   assert.match(xml("1000"), /speechTimeout="1000"/);
@@ -38,16 +39,33 @@ test("timeout tuning is reversible and invalid values never reach Relay", () => 
 
   const usPhone = conversationRelayTwiml(loadConfig({}), callLanguage("+15550102030"));
   assert.match(usPhone, /transcriptionLanguage="en-US"/);
+  assert.match(usPhone, /transcriptionProvider="Deepgram"/);
   assert.match(usPhone, /speechModel="nova-3-general"/);
   const thPhone = conversationRelayTwiml(loadConfig({}), callLanguage("+66812345678"));
   assert.match(thPhone, /transcriptionLanguage="th-TH"/);
-  assert.match(thPhone, /speechModel="nova-2-general"/);
+  assert.match(thPhone, /transcriptionProvider="Google"/);
+  assert.match(thPhone, /speechModel="telephony"/);
+
+  const thDeepgram = conversationRelayTwiml(
+    loadConfig({ STT_PROVIDER_TH: "Deepgram", TURN_MIN_SILENCE_MS: "300" }),
+    callLanguage("+66812345678"),
+  );
+  assert.match(thDeepgram, /transcriptionProvider="Deepgram"/);
+  assert.match(thDeepgram, /speechModel="nova-3-general"/);
+  assert.match(thDeepgram, /turnMinSilence="300"/);
+
+  const thNova2 = conversationRelayTwiml(
+    loadConfig({ STT_PROVIDER_TH: "deepgram", STT_MODEL_TH: "nova-2-general", TURN_MIN_SILENCE_MS: "9999" }),
+    callLanguage("+66812345678"),
+  );
+  assert.match(thNova2, /speechModel="nova-2-general"/);
+  assert.match(thNova2, /turnMinSilence="500"/);
 });
 
 test("turn detection keeps a valid silence margin, is reversible, and Relay returns to Hangup", () => {
   const xml = conversationRelayTwiml(loadConfig({}));
-  assert.match(xml, /turnDetection="true" turnMinSilence="250"/);
-  assert.match(xml, /speechTimeout="600"/);
+  assert.match(xml, /turnDetection="true" turnMinSilence="500"/);
+  assert.match(xml, /speechTimeout="1000"/);
   assert.match(xml, /<\/Connect>\s*<Hangup\/>/);
   for (const env of [{ SPEECH_TIMEOUT_MS: "provider" }, { RELAY_TURN_DETECTION: "false" }]) {
     assert.doesNotMatch(conversationRelayTwiml(loadConfig(env)), /turnDetection|turnMinSilence/);

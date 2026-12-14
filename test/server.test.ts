@@ -92,6 +92,10 @@ test("health and the voice string", async () => {
       reasoningEffort: string | null;
       ttsModel: string;
       sttMode: string;
+      sttProviderTh: string;
+      sttModelTh: string;
+      speechTimeoutMs: number | null;
+      turnMinSilenceMs: number | null;
       failedTurns: number;
       emptyTurns: number;
     };
@@ -102,6 +106,10 @@ test("health and the voice string", async () => {
     assert.equal(body.reasoningEffort, null);
     assert.equal(body.ttsModel, "v4");
     assert.equal(body.sttMode, "follow");
+    assert.equal(body.sttProviderTh, "Google");
+    assert.equal(body.sttModelTh, "telephony");
+    assert.equal(body.speechTimeoutMs, 1000);
+    assert.equal(body.turnMinSilenceMs, 500);
     assert.equal(JSON.stringify(body).includes(VOICE), false);
     assert.equal(body.failedTurns, 0);
     assert.equal(body.emptyTurns, 0);

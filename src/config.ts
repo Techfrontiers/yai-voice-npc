@@ -26,9 +26,11 @@ export type Config = {
   maxConcurrentPerNumber: number;
   maxCallMinutes: number;
   turnDetection: boolean;
+  turnMinSilenceMs: number;
   speechTimeoutMs: number | null;
   modelIdleTimeoutMs: number;
   multilingualStt: boolean;
+  sttProviderTh: "Google" | "Deepgram";
   sttModelTh: string;
   sttModelEn: string;
   sttModelMulti: string;
@@ -69,11 +71,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     maxConcurrentPerNumber: numFrom(env, "MAX_CONCURRENT_PER_NUMBER", 1),
     maxCallMinutes: numFrom(env, "MAX_CALL_MINUTES", 10),
     turnDetection: env.RELAY_TURN_DETECTION !== "false" && env.SPEECH_TIMEOUT_MS !== "provider",
+    turnMinSilenceMs: boundedMs(env, "TURN_MIN_SILENCE_MS", 200, 1500, 500),
     speechTimeoutMs: env.SPEECH_TIMEOUT_MS === "provider"
-      ? null : boundedMs(env, "SPEECH_TIMEOUT_MS", 600, 5000, 600),
+      ? null : boundedMs(env, "SPEECH_TIMEOUT_MS", 600, 5000, 1000),
     modelIdleTimeoutMs: boundedMs(env, "MODEL_IDLE_TIMEOUT_MS", 1000, 30000, 4500),
     multilingualStt: env.RELAY_STT_MODE === "multi",
-    sttModelTh: strFrom(env, "STT_MODEL_TH", "nova-2-general"),
+    sttProviderTh: sttProviderFrom(env, "STT_PROVIDER_TH"),
+    sttModelTh: strFrom(
+      env,
+      "STT_MODEL_TH",
+      sttProviderFrom(env, "STT_PROVIDER_TH") === "Google" ? "telephony" : "nova-3-general",
+    ),
     sttModelEn: strFrom(env, "STT_MODEL_EN", "nova-3-general"),
     sttModelMulti: strFrom(env, "STT_MODEL_MULTI", "nova-3-general"),
     callPagePasscode: strFrom(env, "CALL_PAGE_PASSCODE"),
@@ -94,6 +102,10 @@ export function isCallPageEnabled(config: Config): boolean {
       config.twilioApiKeySecret &&
       config.twilioTwimlAppSid,
   );
+}
+
+function sttProviderFrom(env: NodeJS.ProcessEnv, name: string): "Google" | "Deepgram" {
+  return env[name]?.trim().toLowerCase() === "deepgram" ? "Deepgram" : "Google";
 }
 
 function strFrom(env: NodeJS.ProcessEnv, name: string, fallback = ""): string {

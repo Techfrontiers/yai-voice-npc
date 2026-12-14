@@ -42,6 +42,7 @@ export function conversationRelayTwiml(config: Config, profile: CallLanguage = c
   const { initial, mode } = profile;
   const fixed = mode !== "auto" || !config.multilingualStt;
   const listen = fixed ? bcp47(initial) : "multi";
+  const transcriptionProvider = listen === "th-TH" ? config.sttProviderTh : "Deepgram";
   const speechModel = fixed ? (initial === "th" ? config.sttModelTh : config.sttModelEn) : config.sttModelMulti;
   const hints = HINTS[fixed ? initial : "multi"];
   return `<?xml version="1.0" encoding="UTF-8"?>
@@ -55,7 +56,7 @@ export function conversationRelayTwiml(config: Config, profile: CallLanguage = c
       ttsLanguage="${bcp47(initial)}"
       transcriptionLanguage="${listen}"
       ttsProvider="ElevenLabs"
-      transcriptionProvider="Deepgram"
+      transcriptionProvider="${escapeXml(transcriptionProvider)}"
       speechModel="${escapeXml(speechModel)}"
       voice="${v}"
       interruptible="any"
@@ -63,9 +64,9 @@ export function conversationRelayTwiml(config: Config, profile: CallLanguage = c
       echoPromptFiltering="true"
       applicationReconnect="true"
       elevenlabsTextNormalization="off"
-      events="speaker-events"${config.turnDetection ? ' turnDetection="true" turnMinSilence="250"' : ""}${config.speechTimeoutMs === null ? "" : ` speechTimeout="${config.speechTimeoutMs}"`}
+      events="speaker-events"${config.turnDetection ? ` turnDetection="true" turnMinSilence="${config.turnMinSilenceMs}"` : ""}${config.speechTimeoutMs === null ? "" : ` speechTimeout="${config.speechTimeoutMs}"`}
       hints="${escapeXml(hints)}">
-      <Language code="th-TH" ttsProvider="ElevenLabs" voice="${v}" transcriptionProvider="Deepgram" speechModel="${escapeXml(config.sttModelTh)}"/>
+      <Language code="th-TH" ttsProvider="ElevenLabs" voice="${v}" transcriptionProvider="${escapeXml(config.sttProviderTh)}" speechModel="${escapeXml(config.sttModelTh)}"/>
       <Language code="en-US" ttsProvider="ElevenLabs" voice="${v}" transcriptionProvider="Deepgram" speechModel="${escapeXml(config.sttModelEn)}"/>
       <Language code="multi" ttsProvider="ElevenLabs" voice="${v}" transcriptionProvider="Deepgram" speechModel="${escapeXml(config.sttModelMulti)}"/>
       <Parameter name="rateReserved" value="1"/>
