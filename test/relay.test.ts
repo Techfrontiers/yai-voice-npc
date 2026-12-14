@@ -661,3 +661,17 @@ test("interrupt injects a one-turn barge-in cue and /health tracks interrupts, s
   assert.equal(body.languageSwitches, 1);
   ws.close();
 });
+
+test("switching to Thai with Google STT omits unsupported hints", async t => {
+  const { port, close } = await listen(new ScriptedLlm(), { config: { sttProviderTh: "Google" } });
+  t.after(close);
+  const ws = await openSocket(port);
+  const inbox = new Inbox(ws);
+  wsSend(ws, setup("VX-google-th"));
+  await promptTurn(ws, inbox, "ยาย คุยภาษาไทยกันนะ", "th-TH");
+  const langFrame = inbox.messages.find((m) => m.type === "language");
+  assert.equal(langFrame?.ttsLanguage, "th-TH");
+  assert.equal(langFrame?.transcriptionLanguage, "th-TH");
+  assert.equal(langFrame?.hints, undefined);
+  ws.close();
+});

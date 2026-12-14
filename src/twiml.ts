@@ -44,7 +44,7 @@ export function conversationRelayTwiml(config: Config, profile: CallLanguage = c
   const listen = fixed ? bcp47(initial) : "multi";
   const transcriptionProvider = listen === "th-TH" ? config.sttProviderTh : "Deepgram";
   const speechModel = fixed ? (initial === "th" ? config.sttModelTh : config.sttModelEn) : config.sttModelMulti;
-  const hints = HINTS[fixed ? initial : "multi"];
+  const hints = transcriptionProvider === "Google" ? "" : HINTS[fixed ? initial : "multi"];
   return `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
   <Connect>
@@ -63,8 +63,7 @@ export function conversationRelayTwiml(config: Config, profile: CallLanguage = c
       echoPromptFiltering="true"
       applicationReconnect="true"
       elevenlabsTextNormalization="off"
-      events="speaker-events"${config.turnDetection ? ` turnDetection="true" turnMinSilence="${config.turnMinSilenceMs}"` : ""}${config.speechTimeoutMs === null ? "" : ` speechTimeout="${config.speechTimeoutMs}"`}
-      hints="${escapeXml(hints)}">
+      events="speaker-events"${config.turnDetection ? ` turnDetection="true" turnMinSilence="${config.turnMinSilenceMs}"` : ""}${config.speechTimeoutMs === null ? "" : ` speechTimeout="${config.speechTimeoutMs}"`}${hints ? `\n      hints="${escapeXml(hints)}"` : ""}>
       <Language code="th-TH" ttsProvider="ElevenLabs" voice="${v}" transcriptionProvider="${escapeXml(config.sttProviderTh)}"${config.sttModelTh ? ` speechModel="${escapeXml(config.sttModelTh)}"` : ""}/>
       <Language code="en-US" ttsProvider="ElevenLabs" voice="${v}" transcriptionProvider="Deepgram" speechModel="${escapeXml(config.sttModelEn)}"/>
       <Language code="multi" ttsProvider="ElevenLabs" voice="${v}" transcriptionProvider="Deepgram" speechModel="${escapeXml(config.sttModelMulti)}"/>

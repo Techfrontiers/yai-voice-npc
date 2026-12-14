@@ -234,10 +234,16 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
     const target = bcp47(detected);
     if (target !== call.session.relayLanguage) {
       if (call.session.relayLanguage !== "multi") deps.tracker.languageSwitches += 1;
+      const sttProvider = detected === "th" ? deps.config.sttProviderTh : "Deepgram";
       send({
         type: "language",
         ttsLanguage: target,
-        ...(deps.config.multilingualStt ? {} : { transcriptionLanguage: target, hints: HINTS[detected] }),
+        ...(deps.config.multilingualStt
+          ? {}
+          : {
+              transcriptionLanguage: target,
+              ...(sttProvider === "Google" ? {} : { hints: HINTS[detected] }),
+            }),
       });
       call.session.relayLanguage = target;
       deps.log(`[yai] language ${target} call=${call.callSid}`);

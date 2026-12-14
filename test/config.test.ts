@@ -53,6 +53,7 @@ test("timeout tuning is reversible and invalid values never reach Relay", () => 
   const thGoogleOpening = thGoogle.split("<Language code")[0];
   assert.match(thGoogleOpening, /transcriptionProvider="Google"/);
   assert.doesNotMatch(thGoogleOpening, /speechModel=/);
+  assert.doesNotMatch(thGoogleOpening, /hints=/);
   assert.match(thGoogle, /<Language code="th-TH"[^>]*transcriptionProvider="Google"\/>/);
   assert.match(thGoogleOpening, /turnMinSilence="300"/);
 
