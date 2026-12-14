@@ -23,6 +23,7 @@ const llm = new StreamingLlm({
   baseUrl: config.nvidiaBaseUrl,
   temperature: config.temperature,
   maxTokens: config.maxTokens,
+  reasoningEffort: config.reasoningEffort,
 });
 
 // Only the release builder writes this file. Development builds have no revision.

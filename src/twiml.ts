@@ -2,16 +2,23 @@ import type { Config } from "./config.js";
 import { bcp47, callLanguage, type CallLanguage, type CallerLanguage } from "./language.js";
 import { HINTS, busyLine } from "./persona.js";
 
+const VOICE_MODEL_RE = /-(v4_turbo|v4|v3_conversational|v3|flash_v2_5|flash_v2|turbo_v2_5|turbo_v2)(?:-|$)/;
+
 /**
- * ElevenLabs v4 voice string: VOICE_ID-v4, or VOICE_ID-v4-STABILITY_SIMILARITY.
- * v4 does not take a speed value. A model suffix already on the id is kept.
+ * ElevenLabs model suffix active for this voice string, without exposing the voice id.
  */
-export function voiceAttribute(voiceId: string, settings: string): string {
+export function voiceModelOf(voiceId: string, defaultModel = "v4"): string {
+  const match = voiceId.trim().match(VOICE_MODEL_RE);
+  return match?.[1] ?? defaultModel;
+}
+
+/**
+ * ElevenLabs voice string: VOICE_ID-MODEL, or VOICE_ID-MODEL-SETTINGS.
+ * v4 / v4_turbo do not take a speed value. A model suffix already on the id is kept.
+ */
+export function voiceAttribute(voiceId: string, settings: string, defaultModel = "v4"): string {
   const trimmed = voiceId.trim();
-  const hasModel = /-(?:v4_turbo|v4|v3_conversational|v3|flash_v2_5|flash_v2|turbo_v2_5|turbo_v2)(?:-|$)/.test(
-    trimmed,
-  );
-  const voice = hasModel ? trimmed : `${trimmed}-v4`;
+  const voice = VOICE_MODEL_RE.test(trimmed) ? trimmed : `${trimmed}-${defaultModel}`;
   const extra = settings.trim();
   return extra ? `${voice}-${extra}` : voice;
 }
@@ -25,7 +32,11 @@ export function escapeXml(value: string): string {
 }
 
 export function conversationRelayTwiml(config: Config, profile: CallLanguage = callLanguage()): string {
-  const voice = voiceAttribute(config.elevenLabsVoiceId, config.elevenLabsVoiceSettings);
+  const voice = voiceAttribute(
+    config.elevenLabsVoiceId,
+    config.elevenLabsVoiceSettings,
+    config.elevenLabsVoiceModel,
+  );
   const url = config.publicWsUrl || `wss://localhost:${config.port}/ws`;
   const v = escapeXml(voice);
   const { initial, mode, owner } = profile;

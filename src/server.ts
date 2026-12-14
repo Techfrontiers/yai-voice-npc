@@ -8,12 +8,12 @@ import { callPageHtml } from "./callPage.js";
 import { mintVoiceToken } from "./accessToken.js";
 import { PasscodeGuard, passwordsMatch } from "./passcode.js";
 import { LatencyTracker, roundMs } from "./latency.js";
-import type { LlmClient } from "./llm.js";
+import { resolveReasoningEffort, type LlmClient } from "./llm.js";
 import { callLanguage } from "./language.js";
 import { callerKey, RateLimiter, maskCaller } from "./rateLimit.js";
 import { attachRelay, type LiveCall } from "./relay.js";
 import { parseForm, validateTwilioSignature } from "./signature.js";
-import { busyTwiml, conversationRelayTwiml, sayAndHangup } from "./twiml.js";
+import { busyTwiml, conversationRelayTwiml, sayAndHangup, voiceModelOf } from "./twiml.js";
 
 export type ServerOptions = {
   config: Config;
@@ -166,6 +166,12 @@ export function createServer(options: ServerOptions): YaiServer {
         activeCalls: slots.size,
         callStates: states,
         model: config.nvidiaModel,
+        reasoningEffort: resolveReasoningEffort(
+          config.nvidiaBaseUrl,
+          config.nvidiaModel,
+          config.reasoningEffort,
+        ) ?? null,
+        ttsModel: voiceModelOf(config.elevenLabsVoiceId, config.elevenLabsVoiceModel),
         turns: stats.n,
         failedTurns: stats.failures,
         emptyTurns: stats.empties,

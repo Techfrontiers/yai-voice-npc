@@ -10,13 +10,15 @@ export type Config = {
   nvidiaApiKey: string;
   nvidiaModel: string;
   nvidiaBaseUrl: string;
-  temperature: number;
+  temperature: number | undefined;
   maxTokens: number;
+  reasoningEffort: string;
   twilioAuthToken: string;
   skipSignatureValidation: boolean;
   publicHttpUrl: string;
   publicWsUrl: string;
   elevenLabsVoiceId: string;
+  elevenLabsVoiceModel: string;
   elevenLabsVoiceSettings: string;
   welcomeGreeting: typeof DEFAULT_GREETING;
   maxCallsPerNumberPerHour: number;
@@ -48,13 +50,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     nvidiaApiKey: strFrom(env, "NVIDIA_API_KEY"),
     nvidiaModel: strFrom(env, "NVIDIA_MODEL", DEFAULT_MODEL),
     nvidiaBaseUrl: strFrom(env, "NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1").replace(/\/$/, ""),
-    temperature: numFrom(env, "NVIDIA_TEMPERATURE", 0.7),
+    temperature: optionalTempFrom(env, "NVIDIA_TEMPERATURE", 0.7),
     maxTokens: numFrom(env, "NVIDIA_MAX_TOKENS", 100),
+    reasoningEffort: enumFrom(env, "LLM_REASONING_EFFORT", REASONING_EFFORTS, ""),
     twilioAuthToken,
     skipSignatureValidation: skipFlag || twilioAuthToken === "",
     publicHttpUrl: strFrom(env, "PUBLIC_HTTP_URL").replace(/\/$/, ""),
     publicWsUrl: strFrom(env, "PUBLIC_WS_URL"),
     elevenLabsVoiceId: strFrom(env, "ELEVENLABS_VOICE_ID", VOICE_PLACEHOLDER),
+    elevenLabsVoiceModel: enumFrom(env, "ELEVENLABS_VOICE_MODEL", VOICE_MODELS, "v4", false),
     elevenLabsVoiceSettings: strFrom(env, "ELEVENLABS_VOICE_SETTINGS"),
     welcomeGreeting: {
       th: strFrom(env, "WELCOME_GREETING_TH", DEFAULT_GREETING.th),
@@ -95,6 +99,37 @@ export function isCallPageEnabled(config: Config): boolean {
 function strFrom(env: NodeJS.ProcessEnv, name: string, fallback = ""): string {
   const value = env[name];
   return value === undefined || value === "" ? fallback : value;
+}
+
+const REASONING_EFFORTS = new Set(["none", "minimal", "low", "medium", "high", "default"]);
+const VOICE_MODELS = new Set([
+  "v4",
+  "v4_turbo",
+  "flash_v2_5",
+  "flash_v2",
+  "turbo_v2_5",
+  "turbo_v2",
+  "v3_conversational",
+  "v3",
+]);
+
+function enumFrom(
+  env: NodeJS.ProcessEnv,
+  name: string,
+  allowed: Set<string>,
+  fallback: string,
+  lowercase = true,
+): string {
+  const raw = env[name]?.trim();
+  if (!raw) return fallback;
+  const normalized = lowercase ? raw.toLowerCase() : raw;
+  return allowed.has(normalized) ? normalized : fallback;
+}
+
+function optionalTempFrom(env: NodeJS.ProcessEnv, name: string, fallback: number): number | undefined {
+  const raw = env[name]?.trim().toLowerCase();
+  if (raw === "unset" || raw === "none" || raw === "off") return undefined;
+  return numFrom(env, name, fallback);
 }
 
 function numFrom(env: NodeJS.ProcessEnv, name: string, fallback: number): number {

@@ -7,7 +7,7 @@ import { DEFAULT_MODEL } from "../src/models.js";
 import type { LlmClient } from "../src/llm.js";
 import { createServer, wsUrlForSignature, type YaiServer } from "../src/server.js";
 import { computeTwilioSignature } from "../src/signature.js";
-import { voiceAttribute } from "../src/twiml.js";
+import { voiceAttribute, voiceModelOf } from "../src/twiml.js";
 
 const VOICE = "ABCDEFGHIJKLMNOPQRST";
 
@@ -89,6 +89,8 @@ test("health and the voice string", async () => {
       activeCalls: number;
       revision: string | null;
       model: string;
+      reasoningEffort: string | null;
+      ttsModel: string;
       failedTurns: number;
       emptyTurns: number;
     };
@@ -96,6 +98,9 @@ test("health and the voice string", async () => {
     assert.equal(body.activeCalls, 0);
     assert.equal(body.revision, null);
     assert.equal(body.model, DEFAULT_MODEL);
+    assert.equal(body.reasoningEffort, null);
+    assert.equal(body.ttsModel, "v4");
+    assert.equal(JSON.stringify(body).includes(VOICE), false);
     assert.equal(body.failedTurns, 0);
     assert.equal(body.emptyTurns, 0);
   } finally {
@@ -105,6 +110,10 @@ test("health and the voice string", async () => {
   assert.equal(voiceAttribute("ABCDEFGHIJKLMNOPQRST-v4", ""), "ABCDEFGHIJKLMNOPQRST-v4");
   assert.equal(voiceAttribute("ABCDEFGHIJKLMNOPQRST", "0.45_0.8"), "ABCDEFGHIJKLMNOPQRST-v4-0.45_0.8");
   assert.equal(voiceAttribute("ABCDEFGHIJKLMNOPQRST-v3", ""), "ABCDEFGHIJKLMNOPQRST-v3");
+  assert.equal(voiceAttribute("ABCDEFGHIJKLMNOPQRST", "", "v4_turbo"), "ABCDEFGHIJKLMNOPQRST-v4_turbo");
+  assert.equal(voiceAttribute("ABCDEFGHIJKLMNOPQRST", "", "flash_v2_5"), "ABCDEFGHIJKLMNOPQRST-flash_v2_5");
+  assert.equal(voiceModelOf("ABCDEFGHIJKLMNOPQRST", "v4_turbo"), "v4_turbo");
+  assert.equal(voiceModelOf("ABCDEFGHIJKLMNOPQRST-flash_v2_5", "v4"), "flash_v2_5");
 });
 
 async function start(config: Config): Promise<YaiServer> {

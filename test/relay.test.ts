@@ -94,9 +94,7 @@ test("setup, prompts, language switching, and memory", async () => {
     await inbox.until(() => inbox.messages.some((message) => message.type === "text" && message.last === true));
 
     const language = inbox.messages.find((message) => message.type === "language");
-    assert.equal(language?.ttsLanguage, "en-US");
-    assert.equal(language?.transcriptionLanguage, undefined);
-    assert.equal(language?.hints, undefined);
+    assert.equal(language, undefined);
     const firstText = inbox.messages.find((message) => message.type === "text");
     assert.equal(firstText?.lang, "en-US");
     assert.match(inbox.texts().join(""), /Meena/);
@@ -116,6 +114,15 @@ test("setup, prompts, language switching, and memory", async () => {
     assert.equal(thaiSwitch?.transcriptionLanguage, undefined);
     assert.match(inbox.texts().join(""), /กินข้าว/);
     assert.match(llm.calls[1]?.map((message) => message.content).join("\n") ?? "", /Hello, it is Meena/);
+
+    const beforeBackEn = inbox.messages.length;
+    ws.send(JSON.stringify({ type: "prompt", voicePrompt: "I got the job today!", lang: "en-US", last: true }));
+    await inbox.until(
+      () => inbox.messages.slice(beforeBackEn).some((message) => message.type === "text" && message.last === true),
+    );
+    const enSwitch = inbox.messages.slice(beforeBackEn).find((message) => message.type === "language");
+    assert.equal(enSwitch?.ttsLanguage, "en-US");
+    assert.equal(enSwitch?.transcriptionLanguage, undefined);
     assert.ok(logs.some((line) => line.includes("avgFirstSpoken=")));
     ws.close();
   } finally {
@@ -598,5 +605,29 @@ test("a phone call stays in Thai over an English brand, OK and digits, then swit
   assert.equal((await promptTurn(ws, inbox, "Thai please", "en-US")).lang, "th-TH");
   assert.deepEqual(inbox.messages.filter(m => m.type === "language").map(m => m.ttsLanguage),
     ["th-TH", "en-US", "th-TH"]);
+  ws.close();
+});
+
+test("follow mode still sends Turn-1 language for phone calls and setup triggers LLM warmup", async t => {
+  let warmups = 0;
+  const llm: LlmClient = {
+    warmup() {
+      warmups += 1;
+    },
+    async *stream() {
+      yield "Hello there.";
+    },
+  };
+  const { port, close } = await listen(llm, { config: { multilingualStt: false } });
+  t.after(close);
+  const ws = await openSocket(port);
+  const inbox = new Inbox(ws);
+  wsSend(ws, setup("VX-follow"));
+  await promptTurn(ws, inbox, "Hello Yai", "en-US");
+  assert.equal(warmups, 1);
+  const langFrame = inbox.messages.find((m) => m.type === "language");
+  assert.equal(langFrame?.ttsLanguage, "en-US");
+  assert.equal(langFrame?.transcriptionLanguage, "en-US");
+  assert.equal(typeof langFrame?.hints, "string");
   ws.close();
 });

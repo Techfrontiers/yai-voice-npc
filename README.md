@@ -54,9 +54,10 @@ Copy `.env.example` to a new `.env` for local development. Keep an existing depl
 | `NVIDIA_BASE_URL` | OpenAI-compatible API root with no trailing `/chat/completions` |
 | `NVIDIA_API_KEY` | Credential for the chosen endpoint |
 | `NVIDIA_MODEL` | Model ID supported by that provider |
-| `LLM_REASONING_EFFORT` | Optional reasoning setting for compatible endpoints |
+| `LLM_REASONING_EFFORT` | Optional reasoning level (`none`, `minimal`, `low`, `medium`, `high`, `default`). Auto-selects the lowest supported level on Gemini when unset |
 | `TWILIO_AUTH_TOKEN` | Verify webhook and WebSocket signatures |
 | `ELEVENLABS_VOICE_ID` | The selected voice ID from the [voice picker](https://www.twilio.com/docs/voice/conversationrelay/voice-configuration) |
+| `ELEVENLABS_VOICE_MODEL` | ElevenLabs model suffix when `ELEVENLABS_VOICE_ID` has none (`v4`, `v4_turbo`, `flash_v2_5`; default `v4`) |
 | `PUBLIC_HTTP_URL` | Public HTTPS origin without a path |
 | `PUBLIC_WS_URL` | Exact public WebSocket URL ending in `/ws` |
 
@@ -66,7 +67,7 @@ See [deployment instructions](DEPLOY.md) for HTTPS, systemd, the optional browse
 
 ## Rehearse a call
 
-With the model configured, `npm run simulate` exercises Thai and English text over a local WebSocket. It uses the model API and skips Twilio. Without a key it exits early. The benchmark defaults to the configured model only. To compare model IDs on the same compatible endpoint, run `NVIDIA_BENCH_PERSONA=1 NVIDIA_BENCH_MODELS=model-a,model-b npm run bench`. Both commands may incur model charges.
+With the model configured, `npm run simulate` exercises Thai and English text over a local WebSocket. It uses the model API and skips Twilio. Without a key it exits early. The benchmark defaults to the configured model only. To compare model IDs and reasoning levels on the same compatible endpoint, run `NVIDIA_BENCH_PERSONA=1 NVIDIA_BENCH_MODELS="gemini-3.8-flash@low,gemini-3.6-flash@minimal,gemini-3.5-flash-lite@minimal" npm run bench`. Both commands may incur model charges.
 
 For a six-turn conversation about selling handmade bags, run `npm run simulate -- --care` with a configured local model endpoint. This also uses the model API. Review the replies together. Yai should show interest in the first sale, ask a short question tied to the story, and build on the answer without grilling the caller. She should answer the request for advice directly, acknowledge the worry about time, and leave questions out when the caller asks her to listen. The sign-off should briefly recall the bag order and respect the request to listen. The script checks for missing replies and fallbacks. A human judges the conversation.
 

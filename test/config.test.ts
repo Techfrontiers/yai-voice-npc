@@ -45,3 +45,45 @@ test("turn detection keeps a valid silence margin, is reversible, and Relay retu
     assert.doesNotMatch(conversationRelayTwiml(loadConfig(env)), /turnDetection|turnMinSilence/);
   }
 });
+
+test("voice model, reasoning effort, and temperature overrides are validated", () => {
+  const defaults = loadConfig({});
+  assert.equal(defaults.elevenLabsVoiceModel, "v4");
+  assert.equal(defaults.reasoningEffort, "");
+  assert.equal(defaults.temperature, 0.7);
+
+  const turbo = loadConfig({
+    ELEVENLABS_VOICE_ID: "ABCDEFGHIJKLMNOPQRST",
+    ELEVENLABS_VOICE_MODEL: "v4_turbo",
+    LLM_REASONING_EFFORT: "MINIMAL",
+    NVIDIA_TEMPERATURE: "unset",
+  });
+  assert.equal(turbo.elevenLabsVoiceModel, "v4_turbo");
+  assert.equal(turbo.reasoningEffort, "minimal");
+  assert.equal(turbo.temperature, undefined);
+  assert.match(conversationRelayTwiml(turbo), /voice="ABCDEFGHIJKLMNOPQRST-v4_turbo"/);
+
+  const flash = loadConfig({
+    ELEVENLABS_VOICE_ID: "ABCDEFGHIJKLMNOPQRST",
+    ELEVENLABS_VOICE_MODEL: "flash_v2_5",
+    LLM_REASONING_EFFORT: "default",
+    NVIDIA_TEMPERATURE: "none",
+  });
+  assert.equal(flash.elevenLabsVoiceModel, "flash_v2_5");
+  assert.equal(flash.reasoningEffort, "default");
+  assert.equal(flash.temperature, undefined);
+  assert.match(conversationRelayTwiml(flash), /voice="ABCDEFGHIJKLMNOPQRST-flash_v2_5"/);
+
+  const explicitSuffix = loadConfig({
+    ELEVENLABS_VOICE_ID: "ABCDEFGHIJKLMNOPQRST-flash_v2_5",
+    ELEVENLABS_VOICE_MODEL: "v4_turbo",
+  });
+  assert.match(conversationRelayTwiml(explicitSuffix), /voice="ABCDEFGHIJKLMNOPQRST-flash_v2_5"/);
+
+  const invalid = loadConfig({
+    ELEVENLABS_VOICE_MODEL: "not-a-model",
+    LLM_REASONING_EFFORT: "extreme",
+  });
+  assert.equal(invalid.elevenLabsVoiceModel, "v4");
+  assert.equal(invalid.reasoningEffort, "");
+});
