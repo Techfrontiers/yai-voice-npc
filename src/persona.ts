@@ -37,9 +37,15 @@ const BARGE_IN_CUE: Record<CallerLanguage, string> = {
   en: "The caller just jumped in mid-sentence. Respond directly to their new point without repeating what got cut off.",
 };
 
+export const SWITCH_RECAP_CUE: Record<CallerLanguage, string> = {
+  th: "หลานเพิ่งกดปุ่มสลับกลับมาคุยภาษาไทยแล้ว ไม่ต้องพูดซ้ำว่าสลับกลับมาแล้ว แต่ให้คุยต่อและสรุปสิ่งที่เพิ่งคุยกันเมื่อกี้อย่างอบอุ่นสั้น ๆ หนึ่งถึงสองประโยคให้ต่อบทสนทนาได้ลื่น ๆ",
+  en: "The caller just pressed the keypad to switch this call to English. Do not repeat that you switched to English. Warmly recap in one or two short spoken sentences what you and the caller were just talking about so anyone listening in English can follow right along. Use only natural English.",
+};
+
 export type PromptOptions = {
   now?: Date;
   interrupted?: boolean;
+  cue?: string;
 };
 
 export function systemPrompt(lang: CallerLanguage, options?: PromptOptions): string {
@@ -47,6 +53,7 @@ export function systemPrompt(lang: CallerLanguage, options?: PromptOptions): str
   const scene = bangkokScene(lang, options?.now).cue;
   const lines = [base, scene];
   if (options?.interrupted) lines.push(BARGE_IN_CUE[lang]);
+  if (options?.cue) lines.push(options.cue);
   return lines.join("\n");
 }
 

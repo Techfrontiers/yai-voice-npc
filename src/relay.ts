@@ -4,7 +4,7 @@ import { closingPrompt, FarewellTimer, isFarewell, isSignOffReply, quickReply } 
 import { bcp47, callLanguage, detectCallerLanguage, type CallerLanguage } from "./language.js";
 import { isAbortError, type LlmClient } from "./llm.js";
 import { LatencyTracker, roundMs } from "./latency.js";
-import { busyLine, fallbackLine, goodbyeLine, HINTS, silenceNudge, systemPrompt } from "./persona.js";
+import { busyLine, fallbackLine, goodbyeLine, HINTS, silenceNudge, SWITCH_RECAP_CUE, systemPrompt } from "./persona.js";
 import { ReplyLanguage } from "./replyLanguage.js";
 import { maskCaller } from "./rateLimit.js";
 import { speakerEvent, SpeakerTiming } from "./speakerTiming.js";
@@ -249,54 +249,58 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
     const ack = detected === "th"
       ? "กลับมาคุยภาษาไทยแล้วนะจ๊ะ"
       : "Alright sweetheart, let's speak English now!";
-    send({ type: "text", token: ack, last: true, lang: target });
-    call.session.commitAssistant(ack);
-    deps.log(`[yai] dtmf=${digit} forced language=${target} call=${call.callSid}`);
-    armSilence();
+    const hasContext = call.session.history.some(turn => turn.role === "user");
+    deps.log(`[yai] dtmf=${digit} forced language=${target} recap=${hasContext} call=${call.callSid}`);
+    if (!hasContext) {
+      send({ type: "text", token: ack, last: true, lang: target });
+      call.session.commitAssistant(ack);
+      armSilence();
+      return;
+    }
+    const generation = performance.now();
+    chain = chain
+      .then(async () => {
+        if (closed || !call || call.session.language !== detected) return;
+        await streamReply({
+          text: "",
+          detected,
+          target,
+          closing: false,
+          started: generation,
+          cue: SWITCH_RECAP_CUE[detected],
+          prefixAck: ack,
+        });
+      })
+      .catch((err: unknown) => {
+        const detail = err instanceof Error ? err.message : String(err);
+        deps.log(`[yai] ERROR dtmf recap handler: ${detail}`);
+      });
   };
 
-  const handlePrompt = async (message: PromptMessage, receivedAt: number): Promise<void> => {
+  type StreamTurn = {
+    text: string;
+    detected: CallerLanguage;
+    target: "th-TH" | "en-US";
+    closing: boolean;
+    started: number;
+    cue?: string;
+    prefixAck?: string;
+  };
+
+  const streamReply = async ({
+    text,
+    detected,
+    target,
+    closing,
+    started,
+    cue,
+    prefixAck,
+  }: StreamTurn): Promise<void> => {
     if (closed || !call) return;
-    if (message.last === false) return;
-    const text = (message.voicePrompt ?? "").trim();
-    if (!text) return;
-
-    stopSilence();
-    nudged = false;
-    const acknowledge = awaitingSignOff && isSignOffReply(text);
-    awaitingSignOff = false;
-    if (acknowledge) {
-      speakers.interrupt();
-      farewell.acknowledge();
-      return;
-    }
-    speakers.startPrompt(receivedAt);
-    const closing = isFarewell(text);
-
-    const { mode, language, history } = call.session;
-    const hasContext = history.some(turn => turn.role === "user");
-    const detected = mode === "auto"
-      ? detectCallerLanguage(text, message.lang, language, !hasContext)
-      : mode;
-    const target = applyLanguage(detected);
-
-    call.session.noteUser(text);
-    const direct = closing ? (!hasContext ? goodbyeLine(detected) : undefined) : quickReply(text, detected);
-    if (direct) {
-      if (closing) farewell.begin();
-      speakers.firstText(performance.now());
-      send({ type: "text", token: direct, last: true, lang: target });
-      call.session.commitAssistant(direct);
-      if (closing) farewell.sent();
-      else armSilence();
-      return;
-    }
-
     const ac = new AbortController();
     inflight = ac;
-    waitingForText = true;
+    waitingForText = !prefixAck;
     closingTurn = closing;
-    const started = performance.now();
     let llmFirst: number | undefined;
     let spokenAt: number | undefined;
     let chunks = 0;
@@ -321,6 +325,12 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
       if (closing && last) farewell.sent();
     };
 
+    const commitText = (reply: string): string => (prefixAck ? `${prefixAck} ${reply}`.trim() : reply);
+
+    if (prefixAck) {
+      speak(`${prefixAck} `, false);
+    }
+
     // Aborting the fetch also releases a pending SSE read. Callers who
     // interrupt or hang up must never hear the timeout recovery line.
     const idle = new AbortController();
@@ -329,10 +339,10 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
     let deadline = armDeadline();
     try {
       const filter = new ReplyLanguage(detected);
-      const emit = (text: string): void => {
-        if (!text) return;
-        full += text;
-        speak(text, false);
+      const emit = (chunkText: string): void => {
+        if (!chunkText) return;
+        full += chunkText;
+        speak(chunkText, false);
       };
       const takeBoundary = (): string => {
         if (!pending) return "";
@@ -354,15 +364,15 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
         pending = pending.slice(out.length);
         return out;
       };
-      const forward = (text: string): void => {
-        if (!text) return;
-        pending += text;
+      const forward = (chunkText: string): void => {
+        if (!chunkText) return;
+        pending += chunkText;
         emit(takeBoundary());
       };
-      const interrupted = call.session.consumeInterrupted();
+      const interrupted = prefixAck ? false : call.session.consumeInterrupted();
       const messages = closing
         ? call.session.messagesForModel(closingPrompt(detected), 120)
-        : call.session.messagesForModel(systemPrompt(detected, { interrupted }));
+        : call.session.messagesForModel(systemPrompt(detected, { interrupted, cue }));
       for await (const chunk of deps.llm.stream(messages, signal)) {
         signal.throwIfAborted();
         clearTimeout(deadline);
@@ -378,22 +388,32 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
       const combined = full + tail;
       if (filter.filtered) deps.log(`[yai] filtered reply language lang=${detected} fallback=${!combined.trim()}`);
       if (!combined.trim() && filter.filtered) {
-        const line = closing ? goodbyeLine(detected) : fallbackLine(detected);
-        speak(line, true);
-        call.session.commitAssistant(line);
+        if (prefixAck) {
+          speak("", true);
+          call.session.commitAssistant(prefixAck);
+        } else {
+          const line = closing ? goodbyeLine(detected) : fallbackLine(detected);
+          speak(line, true);
+          call.session.commitAssistant(line);
+        }
       } else if (!combined.trim()) {
         const summary = deps.tracker.recordEmpty();
         deps.log(
           `[yai] ERROR empty reply from ${deps.config.nvidiaModel}. No speakable text. failed=${summary.failures} empty=${summary.empties}`,
         );
         warnModel(deps, summary);
-        const line = closing ? goodbyeLine(detected) : fallbackLine(detected);
-        speak(line, true);
-        call.session.commitAssistant(line);
+        if (prefixAck) {
+          speak("", true);
+          call.session.commitAssistant(prefixAck);
+        } else {
+          const line = closing ? goodbyeLine(detected) : fallbackLine(detected);
+          speak(line, true);
+          call.session.commitAssistant(line);
+        }
       } else {
         full = combined;
         speak(tail, true);
-        call.session.commitAssistant(full);
+        call.session.commitAssistant(commitText(full));
       }
       if (llmFirst !== undefined && spokenAt !== undefined) {
         const timing = {
@@ -434,7 +454,10 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
         pending = "";
         full = spoken;
         speak(rest, true);
-        call.session.commitAssistant(spoken);
+        call.session.commitAssistant(commitText(spoken));
+      } else if (prefixAck) {
+        speak("", true);
+        call.session.commitAssistant(prefixAck);
       } else {
         const line = closing ? goodbyeLine(detected) : fallbackLine(detected);
         speak(line, true);
@@ -449,6 +472,46 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
         closingTurn = false;
       }
     }
+  };
+
+  const handlePrompt = async (message: PromptMessage, receivedAt: number): Promise<void> => {
+    if (closed || !call) return;
+    if (message.last === false) return;
+    const text = (message.voicePrompt ?? "").trim();
+    if (!text) return;
+
+    stopSilence();
+    nudged = false;
+    const acknowledge = awaitingSignOff && isSignOffReply(text);
+    awaitingSignOff = false;
+    if (acknowledge) {
+      speakers.interrupt();
+      farewell.acknowledge();
+      return;
+    }
+    speakers.startPrompt(receivedAt);
+    const closing = isFarewell(text);
+
+    const { mode, language, history } = call.session;
+    const hasContext = history.some(turn => turn.role === "user");
+    const detected = mode === "auto"
+      ? detectCallerLanguage(text, message.lang, language, !hasContext)
+      : mode;
+    const target = applyLanguage(detected);
+
+    call.session.noteUser(text);
+    const direct = closing ? (!hasContext ? goodbyeLine(detected) : undefined) : quickReply(text, detected);
+    if (direct) {
+      if (closing) farewell.begin();
+      speakers.firstText(performance.now());
+      send({ type: "text", token: direct, last: true, lang: target });
+      call.session.commitAssistant(direct);
+      if (closing) farewell.sent();
+      else armSilence();
+      return;
+    }
+
+    await streamReply({ text, detected, target, closing, started: performance.now() });
   };
 
   ws.on("message", (data) => {

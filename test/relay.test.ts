@@ -689,20 +689,28 @@ test("DTMF 1 and 2 switch language reliably even from a fixed mode or English lo
   wsSend(ws, setup("VX-dtmf", { from: "client:owner", customParameters: { YaiLanguage: "th" } }));
   await promptTurn(ws, inbox, "สวัสดีครับ", "th-TH");
 
-  // Press 2 -> English (sticks even though call started in fixed th)
+  // Press 2 -> English (sticks even though call started in fixed th, and auto-recaps in English)
+  const beforeEn = inbox.messages.length;
   wsSend(ws, { type: "dtmf", digit: "2" });
   await inbox.until(() =>
-    inbox.messages.some((m) => m.type === "language" && m.ttsLanguage === "en-US") &&
-    inbox.messages.some((m) => m.type === "text" && m.lang === "en-US" && String(m.token).includes("English")));
+    inbox.messages.slice(beforeEn).some((m) => m.type === "language" && m.ttsLanguage === "en-US") &&
+    inbox.messages.slice(beforeEn).some((m) => m.type === "text" && m.last === true));
+  const enReply = inbox.messages.slice(beforeEn).filter((m) => m.type === "text").map((m) => String(m.token ?? "")).join("");
+  assert.match(enReply, /English/);
+  assert.match(enReply, /Sure dear\./);
   const toEn = inbox.messages.find((m) => m.type === "language" && m.ttsLanguage === "en-US");
   assert.equal(toEn?.transcriptionLanguage, "en-US");
   assert.equal((await promptTurn(ws, inbox, "How are you?", "en-US")).lang, "en-US");
 
-  // Press 1 -> Thai (escapes English lock cleanly with Google STT, no hints)
+  // Press 1 -> Thai (escapes English lock cleanly with Google STT, no hints, and auto-recaps in Thai)
+  const beforeTh = inbox.messages.length;
   wsSend(ws, { type: "dtmf", digit: "1" });
   await inbox.until(() =>
-    inbox.messages.some((m) => m.type === "language" && m.ttsLanguage === "th-TH") &&
-    inbox.messages.some((m) => m.type === "text" && m.lang === "th-TH" && String(m.token).includes("กลับมา")));
+    inbox.messages.slice(beforeTh).some((m) => m.type === "language" && m.ttsLanguage === "th-TH") &&
+    inbox.messages.slice(beforeTh).some((m) => m.type === "text" && m.last === true));
+  const thReply = inbox.messages.slice(beforeTh).filter((m) => m.type === "text").map((m) => String(m.token ?? "")).join("");
+  assert.match(thReply, /กลับมา/);
+  assert.match(thReply, /จ้าลูก/);
   const toTh = inbox.messages.find((m) => m.type === "language" && m.ttsLanguage === "th-TH");
   assert.equal(toTh?.transcriptionLanguage, "th-TH");
   assert.equal(toTh?.hints, undefined);
