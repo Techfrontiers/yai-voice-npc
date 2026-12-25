@@ -93,6 +93,7 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
   let waitingForText = false;
   let closingTurn = false;
   let awaitingSignOff = false;
+  let recapAbortProtectedUntil = 0;
   const farewell = new FarewellTimer(() => endCall("goodbye"));
 
   const send = (message: Outbound): void => {
@@ -154,9 +155,15 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
   }
 
   const handleInterrupt = (message: InterruptMessage): void => {
+    const heard = message.utteranceUntilInterrupt ?? "";
+    if (performance.now() < recapAbortProtectedUntil) {
+      deps.log(
+        `[yai] interrupt ignored during dtmf recap call=${call?.callSid ?? "?"} playedChars=${heard.length} after=${message.durationUntilInterruptMs ?? "?"}ms`,
+      );
+      return;
+    }
     resumeConversation();
     deps.tracker.interrupts += 1;
-    const heard = message.utteranceUntilInterrupt ?? "";
     deps.log(
       `[yai] interrupt call=${call?.callSid ?? "?"} playedChars=${heard.length} after=${message.durationUntilInterruptMs ?? "?"}ms`,
     );
@@ -258,6 +265,7 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
       return;
     }
     const generation = performance.now();
+    recapAbortProtectedUntil = generation + 1_500;
     chain = chain
       .then(async () => {
         if (closed || !call || call.session.language !== detected) return;
@@ -370,9 +378,12 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
         emit(takeBoundary());
       };
       const interrupted = prefixAck ? false : call.session.consumeInterrupted();
-      const messages = closing
+      const baseMessages = closing
         ? call.session.messagesForModel(closingPrompt(detected), 120)
-        : call.session.messagesForModel(systemPrompt(detected, { interrupted, cue }));
+        : call.session.messagesForModel(systemPrompt(detected, { interrupted }));
+      // Gemini rejects requests ending on an assistant/model turn (HTTP 400),
+      // so a keypad-triggered recap sends its instruction as the trailing user turn.
+      const messages = cue ? [...baseMessages, { role: "user" as const, content: cue }] : baseMessages;
       for await (const chunk of deps.llm.stream(messages, signal)) {
         signal.throwIfAborted();
         clearTimeout(deadline);
@@ -470,6 +481,7 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
         inflight = undefined;
         waitingForText = false;
         closingTurn = false;
+        recapAbortProtectedUntil = 0;
       }
     }
   };

@@ -677,8 +677,10 @@ test("switching to Thai with Google STT omits unsupported hints", async t => {
 });
 
 test("DTMF 1 and 2 switch language reliably even from a fixed mode or English lock", async t => {
+  const seenRoles: string[] = [];
   const llm: LlmClient = {
     async *stream(messages) {
+      seenRoles.push(messages.at(-1)?.role ?? "none");
       yield messages[0].content.includes("เอไอ") ? "จ้าลูก" : "Sure dear.";
     },
   };
@@ -689,15 +691,17 @@ test("DTMF 1 and 2 switch language reliably even from a fixed mode or English lo
   wsSend(ws, setup("VX-dtmf", { from: "client:owner", customParameters: { YaiLanguage: "th" } }));
   await promptTurn(ws, inbox, "สวัสดีครับ", "th-TH");
 
-  // Press 2 -> English (sticks even though call started in fixed th, and auto-recaps in English)
+  // Press 2 -> English (sticks even though call started in fixed th, survives trailing interrupt, and auto-recaps)
   const beforeEn = inbox.messages.length;
   wsSend(ws, { type: "dtmf", digit: "2" });
+  wsSend(ws, { type: "interrupt", utteranceUntilInterrupt: "สวัสดี", durationUntilInterruptMs: 300 });
   await inbox.until(() =>
     inbox.messages.slice(beforeEn).some((m) => m.type === "language" && m.ttsLanguage === "en-US") &&
     inbox.messages.slice(beforeEn).some((m) => m.type === "text" && m.last === true));
   const enReply = inbox.messages.slice(beforeEn).filter((m) => m.type === "text").map((m) => String(m.token ?? "")).join("");
   assert.match(enReply, /English/);
   assert.match(enReply, /Sure dear\./);
+  assert.equal(seenRoles.every((role) => role === "user"), true);
   const toEn = inbox.messages.find((m) => m.type === "language" && m.ttsLanguage === "en-US");
   assert.equal(toEn?.transcriptionLanguage, "en-US");
   assert.equal((await promptTurn(ws, inbox, "How are you?", "en-US")).lang, "en-US");
@@ -711,6 +715,7 @@ test("DTMF 1 and 2 switch language reliably even from a fixed mode or English lo
   const thReply = inbox.messages.slice(beforeTh).filter((m) => m.type === "text").map((m) => String(m.token ?? "")).join("");
   assert.match(thReply, /กลับมา/);
   assert.match(thReply, /จ้าลูก/);
+  assert.equal(seenRoles.every((role) => role === "user"), true);
   const toTh = inbox.messages.find((m) => m.type === "language" && m.ttsLanguage === "th-TH");
   assert.equal(toTh?.transcriptionLanguage, "th-TH");
   assert.equal(toTh?.hints, undefined);
