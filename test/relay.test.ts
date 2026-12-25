@@ -709,3 +709,25 @@ test("DTMF 1 and 2 switch language reliably even from a fixed mode or English lo
   assert.equal((await promptTurn(ws, inbox, "สบายดี", "th-TH")).lang, "th-TH");
   ws.close();
 });
+
+test("mid-word Thai SSE fragments are buffered into a single complete utterance", async t => {
+  const llm: LlmClient = {
+    async *stream() {
+      yield "แ";
+      yield "หม เจ้าแชตจีพีทีนี่ก็เก่งนะ แต่บาง";
+      yield "ทีก็ดื้อเหมือนกันเนอะ แล้วนี่แก้ได้ยังล่ะจ๊ะ";
+    },
+  };
+  const { port, close } = await listen(llm, { config: { sttProviderTh: "Google" } });
+  t.after(close);
+  const ws = await openSocket(port);
+  const inbox = new Inbox(ws);
+  wsSend(ws, setup("VX-th-buffer", { from: "client:owner", customParameters: { YaiLanguage: "th" } }));
+  const turn = await promptTurn(ws, inbox, "ยายว่าไง", "th-TH");
+  assert.equal(turn.lang, "th-TH");
+  assert.equal(turn.reply, "แหม เจ้าแชตจีพีทีนี่ก็เก่งนะ แต่บางทีก็ดื้อเหมือนกันเนอะ แล้วนี่แก้ได้ยังล่ะจ๊ะ");
+  const textFrames = inbox.messages.filter((m) => m.type === "text");
+  assert.equal(textFrames.length, 1);
+  assert.equal(textFrames[0]?.last, true);
+  ws.close();
+});

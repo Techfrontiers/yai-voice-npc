@@ -300,6 +300,7 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
     let llmFirst: number | undefined;
     let spokenAt: number | undefined;
     let full = "";
+    let pending = "";
     let sentAny = false;
 
     const speak = (token: string, last: boolean): void => {
@@ -327,10 +328,35 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
     let deadline = armDeadline();
     try {
       const filter = new ReplyLanguage(detected);
-      const forward = (text: string): void => {
+      const emit = (text: string): void => {
         if (!text) return;
         full += text;
         speak(text, false);
+      };
+      const takeBoundary = (): string => {
+        if (!pending) return "";
+        if (detected === "th") {
+          // Hold Thai replies together so ElevenLabs receives complete sentences
+          // instead of mid-word fragments; split only on whitespace if very long.
+          if (pending.length < 140) return "";
+          const cut = Math.max(pending.lastIndexOf(" "), pending.lastIndexOf("\n"));
+          if (cut <= 0) return "";
+          const out = pending.slice(0, cut + 1);
+          pending = pending.slice(cut + 1);
+          return out;
+        }
+        // Flush English at sentence boundaries to keep barge-in fast
+        // without feeding mid-word chunks to TTS.
+        const match = pending.match(/^([\s\S]*[.!?\n]+(?:\s+|$))/);
+        if (!match) return "";
+        const out = match[1];
+        pending = pending.slice(out.length);
+        return out;
+      };
+      const forward = (text: string): void => {
+        if (!text) return;
+        pending += text;
+        emit(takeBoundary());
       };
       const interrupted = call.session.consumeInterrupted();
       const messages = closing
@@ -345,12 +371,15 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
       }
       signal.throwIfAborted();
       forward(filter.push("", true));
-      if (filter.filtered) deps.log(`[yai] filtered reply language lang=${detected} fallback=${!full.trim()}`);
-      if (!full.trim() && filter.filtered) {
+      const tail = pending;
+      pending = "";
+      const combined = full + tail;
+      if (filter.filtered) deps.log(`[yai] filtered reply language lang=${detected} fallback=${!combined.trim()}`);
+      if (!combined.trim() && filter.filtered) {
         const line = closing ? goodbyeLine(detected) : fallbackLine(detected);
         speak(line, true);
         call.session.commitAssistant(line);
-      } else if (!full.trim()) {
+      } else if (!combined.trim()) {
         const summary = deps.tracker.recordEmpty();
         deps.log(
           `[yai] ERROR empty reply from ${deps.config.nvidiaModel}. No speakable text. failed=${summary.failures} empty=${summary.empties}`,
@@ -360,7 +389,8 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
         speak(line, true);
         call.session.commitAssistant(line);
       } else {
-        speak("", true);
+        full = combined;
+        speak(tail, true);
         call.session.commitAssistant(full);
       }
       if (llmFirst !== undefined && spokenAt !== undefined) {
@@ -396,9 +426,12 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
         );
       }
       warnModel(deps, summary);
-      const spoken = full.trim();
+      const spoken = (full + pending).trim();
       if (spoken) {
-        speak("", true);
+        const rest = pending;
+        pending = "";
+        full = spoken;
+        speak(rest, true);
         call.session.commitAssistant(spoken);
       } else {
         const line = closing ? goodbyeLine(detected) : fallbackLine(detected);
