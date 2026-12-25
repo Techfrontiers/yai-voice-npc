@@ -53,7 +53,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     nvidiaModel: strFrom(env, "NVIDIA_MODEL", DEFAULT_MODEL),
     nvidiaBaseUrl: strFrom(env, "NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1").replace(/\/$/, ""),
     temperature: optionalTempFrom(env, "NVIDIA_TEMPERATURE", 0.7),
-    maxTokens: numFrom(env, "NVIDIA_MAX_TOKENS", 100),
+    maxTokens: numFrom(env, "NVIDIA_MAX_TOKENS", 220),
     reasoningEffort: enumFrom(env, "LLM_REASONING_EFFORT", REASONING_EFFORTS, ""),
     twilioAuthToken,
     skipSignatureValidation: skipFlag || twilioAuthToken === "",
