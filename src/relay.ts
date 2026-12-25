@@ -299,6 +299,7 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
     const started = performance.now();
     let llmFirst: number | undefined;
     let spokenAt: number | undefined;
+    let chunks = 0;
     let full = "";
     let pending = "";
     let sentAny = false;
@@ -367,6 +368,7 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
         clearTimeout(deadline);
         deadline = armDeadline();
         if (llmFirst === undefined) llmFirst = performance.now();
+        chunks += 1;
         forward(filter.push(chunk));
       }
       signal.throwIfAborted();
@@ -401,7 +403,7 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
         };
         const summary = deps.tracker.record(timing);
         deps.log(
-          `[yai] turn lang=${detected} model=${deps.config.nvidiaModel} llmTtft=${roundMs(timing.llmFirstTokenMs)}ms firstSpoken=${roundMs(timing.firstSpokenMs)}ms total=${roundMs(timing.totalMs)}ms avgFirstSpoken=${roundMs(summary.avgFirstSpokenMs)}ms n=${summary.n} failed=${summary.failures} empty=${summary.empties}`,
+          `[yai] turn lang=${detected} model=${deps.config.nvidiaModel} inChars=${text.length} outChars=${full.length} chunks=${chunks} llmTtft=${roundMs(timing.llmFirstTokenMs)}ms firstSpoken=${roundMs(timing.firstSpokenMs)}ms total=${roundMs(timing.totalMs)}ms avgFirstSpoken=${roundMs(summary.avgFirstSpokenMs)}ms n=${summary.n} failed=${summary.failures} empty=${summary.empties}`,
         );
         warnModel(deps, summary);
       }
