@@ -675,3 +675,37 @@ test("switching to Thai with Google STT omits unsupported hints", async t => {
   assert.equal(langFrame?.hints, undefined);
   ws.close();
 });
+
+test("DTMF 1 and 2 switch language reliably even from a fixed mode or English lock", async t => {
+  const llm: LlmClient = {
+    async *stream(messages) {
+      yield messages[0].content.includes("เอไอ") ? "จ้าลูก" : "Sure dear.";
+    },
+  };
+  const { port, close } = await listen(llm, { config: { sttProviderTh: "Google" } });
+  t.after(close);
+  const ws = await openSocket(port);
+  const inbox = new Inbox(ws);
+  wsSend(ws, setup("VX-dtmf", { from: "client:owner", customParameters: { YaiLanguage: "th" } }));
+  await promptTurn(ws, inbox, "สวัสดีครับ", "th-TH");
+
+  // Press 2 -> English (sticks even though call started in fixed th)
+  wsSend(ws, { type: "dtmf", digit: "2" });
+  await inbox.until(() =>
+    inbox.messages.some((m) => m.type === "language" && m.ttsLanguage === "en-US") &&
+    inbox.messages.some((m) => m.type === "text" && m.lang === "en-US" && String(m.token).includes("English")));
+  const toEn = inbox.messages.find((m) => m.type === "language" && m.ttsLanguage === "en-US");
+  assert.equal(toEn?.transcriptionLanguage, "en-US");
+  assert.equal((await promptTurn(ws, inbox, "How are you?", "en-US")).lang, "en-US");
+
+  // Press 1 -> Thai (escapes English lock cleanly with Google STT, no hints)
+  wsSend(ws, { type: "dtmf", digit: "1" });
+  await inbox.until(() =>
+    inbox.messages.some((m) => m.type === "language" && m.ttsLanguage === "th-TH") &&
+    inbox.messages.some((m) => m.type === "text" && m.lang === "th-TH" && String(m.token).includes("กลับมา")));
+  const toTh = inbox.messages.find((m) => m.type === "language" && m.ttsLanguage === "th-TH");
+  assert.equal(toTh?.transcriptionLanguage, "th-TH");
+  assert.equal(toTh?.hints, undefined);
+  assert.equal((await promptTurn(ws, inbox, "สบายดี", "th-TH")).lang, "th-TH");
+  ws.close();
+});

@@ -1,7 +1,7 @@
 import type { WebSocket } from "ws";
 import type { Config } from "./config.js";
 import { closingPrompt, FarewellTimer, isFarewell, isSignOffReply, quickReply } from "./farewell.js";
-import { bcp47, callLanguage, detectCallerLanguage } from "./language.js";
+import { bcp47, callLanguage, detectCallerLanguage, type CallerLanguage } from "./language.js";
 import { isAbortError, type LlmClient } from "./llm.js";
 import { LatencyTracker, roundMs } from "./latency.js";
 import { busyLine, fallbackLine, goodbyeLine, HINTS, silenceNudge, systemPrompt } from "./persona.js";
@@ -40,6 +40,11 @@ type InterruptMessage = {
   type: "interrupt";
   utteranceUntilInterrupt?: string;
   durationUntilInterruptMs?: number;
+};
+
+type DtmfMessage = {
+  type: "dtmf";
+  digit?: string;
 };
 
 export type RelayDeps = {
@@ -207,6 +212,49 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
     armSilence();
   };
 
+  function applyLanguage(detected: CallerLanguage): "th-TH" | "en-US" {
+    const target = bcp47(detected);
+    if (!call) return target;
+    call.session.language = detected;
+    if (target !== call.session.relayLanguage) {
+      if (call.session.relayLanguage !== "multi") deps.tracker.languageSwitches += 1;
+      const sttProvider = detected === "th" ? deps.config.sttProviderTh : "Deepgram";
+      send({
+        type: "language",
+        ttsLanguage: target,
+        ...(deps.config.multilingualStt
+          ? {}
+          : {
+              transcriptionLanguage: target,
+              ...(sttProvider === "Google" ? {} : { hints: HINTS[detected] }),
+            }),
+      });
+      call.session.relayLanguage = target;
+      deps.log(`[yai] language ${target} call=${call.callSid}`);
+    }
+    return target;
+  }
+
+  const handleDtmf = (message: DtmfMessage): void => {
+    if (closed || !call) return;
+    const digit = String(message.digit ?? "").trim();
+    if (digit !== "1" && digit !== "2") return;
+    resumeConversation();
+    stopSilence();
+    inflight?.abort();
+    speakers.interrupt();
+    const detected: CallerLanguage = digit === "1" ? "th" : "en";
+    if (call.session.mode !== "auto") call.session.mode = detected;
+    const target = applyLanguage(detected);
+    const ack = detected === "th"
+      ? "กลับมาคุยภาษาไทยแล้วนะจ๊ะ"
+      : "Alright sweetheart, let's speak English now!";
+    send({ type: "text", token: ack, last: true, lang: target });
+    call.session.commitAssistant(ack);
+    deps.log(`[yai] dtmf=${digit} forced language=${target} call=${call.callSid}`);
+    armSilence();
+  };
+
   const handlePrompt = async (message: PromptMessage, receivedAt: number): Promise<void> => {
     if (closed || !call) return;
     if (message.last === false) return;
@@ -230,24 +278,7 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
     const detected = mode === "auto"
       ? detectCallerLanguage(text, message.lang, language, !hasContext)
       : mode;
-    call.session.language = detected;
-    const target = bcp47(detected);
-    if (target !== call.session.relayLanguage) {
-      if (call.session.relayLanguage !== "multi") deps.tracker.languageSwitches += 1;
-      const sttProvider = detected === "th" ? deps.config.sttProviderTh : "Deepgram";
-      send({
-        type: "language",
-        ttsLanguage: target,
-        ...(deps.config.multilingualStt
-          ? {}
-          : {
-              transcriptionLanguage: target,
-              ...(sttProvider === "Google" ? {} : { hints: HINTS[detected] }),
-            }),
-      });
-      call.session.relayLanguage = target;
-      deps.log(`[yai] language ${target} call=${call.callSid}`);
-    }
+    const target = applyLanguage(detected);
 
     call.session.noteUser(text);
     const direct = closing ? (!hasContext ? goodbyeLine(detected) : undefined) : quickReply(text, detected);
@@ -413,6 +444,10 @@ export function attachRelay(ws: WebSocket, deps: RelayDeps): void {
     }
     if (message.type === "interrupt") {
       handleInterrupt(message as InterruptMessage);
+      return;
+    }
+    if (message.type === "dtmf") {
+      handleDtmf(message as DtmfMessage);
       return;
     }
     if (message.type === "prompt") {

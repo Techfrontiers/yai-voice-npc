@@ -230,6 +230,26 @@ export function callPageHtml(): string {
       background: var(--danger-bg);
       color: var(--danger-ink);
     }
+    .dtmf-row {
+      display: none;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .dtmf-row.active { display: grid; }
+    .dtmf-btn {
+      font-family: inherit;
+      font-size: 0.92rem;
+      font-weight: 700;
+      min-height: 44px;
+      border-radius: 12px;
+      border: 1px solid #d4bfa4;
+      background: #f6ede0;
+      color: var(--ink);
+      cursor: pointer;
+    }
+    .dtmf-btn:hover { background: #eedcc4; border-color: var(--accent); }
+    .dtmf-btn:active { transform: scale(0.98); }
     .btn:disabled { opacity: 0.42; cursor: not-allowed; box-shadow: none; }
     #status {
       min-height: 1.45em;
@@ -342,6 +362,10 @@ export function callPageHtml(): string {
         <button id="call" class="btn" type="button">โทร</button>
         <button id="hangup" class="btn" type="button" disabled>วางสาย</button>
       </div>
+      <div class="dtmf-row" id="dtmf-row" role="group" aria-label="Switch language during call">
+        <button id="dtmf-th" class="dtmf-btn" type="button">1 · พูดไทย</button>
+        <button id="dtmf-en" class="dtmf-btn" type="button">2 · English</button>
+      </div>
       <div id="status" role="status"></div>
     </div>
 
@@ -371,7 +395,7 @@ export function callPageHtml(): string {
         call: "โทร",
         hangup: "วางสาย",
         promptsTitle: "ลองคุยกับยายได้ เช่น",
-        chips: ["“ยายกินข้าวหรือยัง”", "“วันนี้ได้งานใหม่แล้วนะ”", "“Can you speak English?”"],
+        chips: ["“ยายกินข้าวหรือยัง”", "“วันนี้ได้งานใหม่แล้วนะ”", "กด 1 ไทย · กด 2 อังกฤษ"],
         needPass: "ใส่รหัสก่อนนะ",
         micAsk: "กำลังขออนุญาตใช้ไมค์",
         micDeny: "อนุญาตใช้ไมค์ก่อนนะ",
@@ -396,7 +420,7 @@ export function callPageHtml(): string {
         call: "Call Yai",
         hangup: "Hang up",
         promptsTitle: "Try saying",
-        chips: ["“Have you eaten yet?”", "“I got a new job today!”", "“Please speak Thai”"],
+        chips: ["“Have you eaten yet?”", "“I got a new job today!”", "Press 1 Thai · 2 English"],
         needPass: "Please enter the passcode first.",
         micAsk: "Requesting microphone access…",
         micDeny: "Please allow microphone access.",
@@ -421,6 +445,7 @@ export function callPageHtml(): string {
     const avatarRing = $("avatar-ring");
     const waveBar = $("wave-bar");
     const timerEl = $("timer");
+    const dtmfRow = $("dtmf-row");
     let uiLang = new URLSearchParams(location.search).get("lang") === "en"
       ? "en"
       : (localStorage.getItem("yai-ui-lang") === "en" ? "en" : "th");
@@ -488,6 +513,7 @@ export function callPageHtml(): string {
       timerEl.classList.add("active");
       waveBar.classList.add("active");
       avatarRing.classList.add("live");
+      dtmfRow.classList.add("active");
       timerId = setInterval(() => {
         const sec = Math.floor((Date.now() - startedAt) / 1000);
         const mm = String(Math.floor(sec / 60)).padStart(2, "0");
@@ -501,7 +527,20 @@ export function callPageHtml(): string {
       timerEl.classList.remove("active");
       waveBar.classList.remove("active");
       avatarRing.classList.remove("live");
+      dtmfRow.classList.remove("active");
     }
+
+    function sendDigit(digit) {
+      if (active && typeof active.sendDigits === "function") {
+        active.sendDigits(digit);
+      }
+    }
+    $("dtmf-th").addEventListener("click", () => sendDigit("1"));
+    $("dtmf-en").addEventListener("click", () => sendDigit("2"));
+    window.addEventListener("keydown", (e) => {
+      if (!active) return;
+      if (e.key === "1" || e.key === "2") sendDigit(e.key);
+    });
 
     function idle() {
       stopTimer();

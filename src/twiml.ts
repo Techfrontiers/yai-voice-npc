@@ -60,6 +60,7 @@ export function conversationRelayTwiml(config: Config, profile: CallLanguage = c
       voice="${v}"
       interruptible="any"
       interruptSensitivity="medium"
+      dtmfDetection="true"
       echoPromptFiltering="true"
       applicationReconnect="true"
       elevenlabsTextNormalization="off"

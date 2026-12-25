@@ -21,7 +21,7 @@ function requestedLanguage(text: string): CallerLanguage | undefined {
   // Match a request, not a mention like "I'm studying English" or "ไม่ต้องพูดอังกฤษ".
   if (!/\b(?:don'?t|do not|not|never|learning|studying)\b/i.test(text)) {
     const en = text.match(
-      /^(?:(?:yai|grandma)[, ]+)?(?:please )?(?:(?:can (?:you|we) |could you )?(?:try )?(?:speak|speaking|talk|talking|reply|switch|answer|say (?:hi|hello|that|something)) (?:to |in )?)?(thai|english)(?:[, ]+please)?[.?!]*$/i,
+      /^(?:(?:okay|ok|alright|hey|now|please|yai|grandma)[, ]+)*(?:(?:can (?:you|we) |could you |let'?s |please )?(?:try )?(?:switch(?: back)?|go back|change(?: back)?|speak|speaking|talk|talking|reply|answer|say (?:hi|hello|that|something)) (?:to |in |with me in )?)?(thai|english)(?: again| please|[, ]+please| now)*[.?!]*$/i,
     );
     if (en) return en[1].toLowerCase() === "thai" ? "th" : "en";
   }

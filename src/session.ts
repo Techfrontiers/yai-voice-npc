@@ -19,7 +19,7 @@ export class Session {
   private playbackOpen = false;
   private interruptedFlag = false;
 
-  constructor(language: CallerLanguage, greeting: string, readonly mode: LanguageMode = "auto") {
+  constructor(language: CallerLanguage, greeting: string, public mode: LanguageMode = "auto") {
     this.language = language;
     const text = greeting.trim();
     if (text) {
